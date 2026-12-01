@@ -797,6 +797,22 @@
         <div id="aiGiftOut" class="ai-out"><p class="empty">好きなものと過去のプレゼントから、プノンペンで買える候補を出します。</p></div>
       </section>` : ''}`;
 
+    // できごと・ケアの記録（病気・ケガ・お金の貸し借り・お祝い・家族のことなど。日本メンバーだけが見る）
+    const evs = [...(p.events || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const owed = evs.filter((e) => e.kind === 'お金の貸し借り' && (e.repay === '未返済' || e.repay === '一部返済'));
+    const owedSum = owed.reduce((t, e) => t + (+e.amount || 0) - (+e.repaid || 0), 0);
+    const evLink = (u) => (/^https:\/\//.test(u || '') ? ` <a href="${esc(u)}" target="_blank" rel="noopener">証拠を開く</a>` : '');
+    const events = `
+      <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>できごと・ケアの記録</h2>
+        <p class="page-sub" style="margin:-6px 0 12px">病気・ケガ、お金の貸し借り、お祝いや支援、家族のことなどを日付つきで残します。日本メンバーだけが見ます。</p>
+        ${owed.length ? `<div class="memo" style="border-color:var(--warn);background:var(--warn-soft)"><b>返済待ちの貸付: ${owedSum.toFixed(2)}$</b>（${owed.length}件）</div>` : ''}
+        ${evs.length ? `<ul class="timeline">${evs.map((e) => `
+          <li><div class="tl-date">${fmtDate(e.date)}</div>
+            <div class="tl-title"><span class="chip">${esc(e.kind || 'その他')}</span>${esc(e.title || '')}${e.amount ? ` <span class="chip chip-gold">${esc(e.amount)}$</span>` : ''}${e.repay ? ` ${e.repay === '返済済み' || e.repay === '返済なし' ? `<span class="badge badge-ok">${esc(e.repay)}</span>` : `<span class="badge badge-warn">${esc(e.repay)}${e.repaid ? '（' + esc(e.repaid) + '$ 返済）' : ''}</span>`}` : ''}</div>
+            ${e.detail || e.link ? `<div class="tl-sub">${esc(e.detail || '')}${evLink(e.link)}</div>` : ''}</li>`).join('')}</ul>`
+          : '<p class="empty">記録はまだありません。「編集」から書き足してください。</p>'}
+      </section>`;
+
     const notes = `
       <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>面談・気づきのメモ</h2>
         <p class="page-sub" style="margin:-6px 0 12px">日本メンバーだけが見るメモです。</p>
@@ -830,8 +846,8 @@
         </div>
       </div>
       <div data-train-card="${esc(p.id)}" style="margin-bottom:16px">${trainCard(p.id)}</div>
-      <div class="tabs">${tabBtn('basic', '基本情報')}${tabBtn('career', '職務経歴・夢')}${tabBtn('learn', '資格・学び')}${tabBtn('work', '勤務・休み')}${tabBtn('bday', '誕生日・好きなもの')}${tabBtn('notes', '面談メモ')}</div>
-      ${panel('basic', (AI_ON ? aiBox : '') + basic)}${panel('career', career)}${panel('learn', learn)}${panel('work', workTab)}${panel('bday', bday)}${panel('notes', notes)}`;
+      <div class="tabs">${tabBtn('basic', '基本情報')}${tabBtn('career', '職務経歴・夢')}${tabBtn('learn', '資格・学び')}${tabBtn('work', '勤務・休み')}${tabBtn('bday', '誕生日・好きなもの')}${tabBtn('events', 'できごと・ケア')}${tabBtn('notes', '面談メモ')}</div>
+      ${panel('basic', (AI_ON ? aiBox : '') + basic)}${panel('career', career)}${panel('learn', learn)}${panel('work', workTab)}${panel('bday', bday)}${panel('events', events)}${panel('notes', notes)}`;
   }
   function bindProfile(id) {
     document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
@@ -863,7 +879,7 @@
     careerBefore: [], careerAfter: [], dreams: [],
     address: '', phone: '', telegram: '', joinDate: '', role: 'スタッフ', employment: '試用期間', status: '在籍',
     skills: [], languages: { km: 3, en: 0, ja: 0 }, education: [], qualifications: [], trainings: [],
-    family: '', emergency: { name: '', relation: '', phone: '' }, likes: '', gifts: [], notes: [], salary: '', salaryHistory: []
+    family: '', emergency: { name: '', relation: '', phone: '' }, likes: '', gifts: [], notes: [], events: [], salary: '', salaryHistory: []
   });
 
   const opts = (list, val, empty) => (empty ? `<option value="">${empty}</option>` : '') + list.map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('');
@@ -920,6 +936,7 @@
     dreams: { cls: 're-dream', head: ['聞いた日', '夢・これからどうしたいか'], cols: [['date', 'date', ''], ['text', 'text', '例: 3年後に班長になって家族に家を建てたい']], blank: { date: '', text: '' } },
     salaryHistory: { cls: 're-salary', head: ['いつから', '月給（$）', 'メモ（昇給・入社時など）'], cols: [['date', 'month', ''], ['amount', 'number', '500'], ['note', 'text', '例: 昇給']], blank: { date: '', amount: '', note: '' } },
     gifts: { cls: 're-gift', head: ['年', '贈ったもの'], cols: [['year', 'text', '2026'], ['item', 'text', '']], blank: { year: String(new Date().getFullYear()), item: '' } },
+    events: { cls: 're-event', head: ['日付', '種類', 'できごと', 'くわしく', '金額（$）', '返済', '返した額（$）', '証拠のリンク（Drive など）'], cols: [['date', 'date', ''], ['kind', 'select', ['病気・ケガ', 'お金の貸し借り', 'お祝い・支援', '家族のこと', '仕事のこと', 'その他']], ['title', 'text', '例: 帯状疱疹で通院・点滴'], ['detail', 'text', '例: ロン君が付き添い。14日分の薬'], ['amount', 'number', '100'], ['repay', 'select', ['', '返済なし', '未返済', '一部返済', '返済済み']], ['repaid', 'number', '0'], ['link', 'text', 'https://drive.google.com/...']], blank: { date: '', kind: '病気・ケガ', title: '', detail: '', amount: '', repay: '', repaid: '', link: '' } },
     notes: { cls: 're-note', head: ['日付', '書いた人', 'メモ'], cols: [['date', 'date', ''], ['by', 'text', ''], ['text', 'text', '']], blank: { date: '', by: '', text: '' } }
   };
   function repeatBlock(key) {
@@ -1017,6 +1034,8 @@
         <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>資格・免許・修了証</h2>${repeatBlock('qualifications')}</section>
         <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>研修・教育の記録</h2>${repeatBlock('trainings')}</section>
         <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>誕生日プレゼントの記録</h2>${repeatBlock('gifts')}</section>
+        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>できごと・ケアの記録</h2>
+          <p class="page-sub" style="margin:-6px 0 10px">病気・ケガ、お金の貸し借り（返済の状況も）、お祝いや支援など。証拠（請求書・送金の控え）は Drive の「【共有禁止】SamuraiMotors_スタッフ書類」に置いてリンクを貼ります。</p>${repeatBlock('events')}</section>
         <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>面談・気づきのメモ</h2>${repeatBlock('notes')}</section>
 
         <div class="form-foot">
@@ -1109,6 +1128,7 @@
       });
       if (badDate) { alert(`${badDate} という日付はありません。日を選び直してください。`); return; }
       clean.notes = (clean.notes || []).filter((r) => r.text);
+      clean.events = (clean.events || []).filter((r) => r.title || r.detail || r.amount);
       const isNew = id === 'new';
       if (isNew && CLOUD) {
         clean.id = String(clean.id || '').trim().toUpperCase();
