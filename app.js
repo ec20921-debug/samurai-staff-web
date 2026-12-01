@@ -155,6 +155,11 @@
         minutesTotal: started ? mins.reduce((s, m) => s + m, 0) + 40 : 0, minutes7: started ? mins.slice(-7).reduce((s, m) => s + m, 0) : 0, days14: started ? mins.filter((m) => m > 0).length : 0,
         answered: started ? 60 : 0, correct: started ? 44 : 0, stamps: passed ? 3 : 0, notes: 1, firstDay: started ? days[0] : '', lastDay: started ? days[13] : '',
         wrongNow: started && !passed ? [{ id: 'Q-S2-1', jp: 'ONRの、ふつうのまぜ方は？' }, { id: 'Q-S6-1', jp: 'ドアに泥のかたまりが付いている。はじめにすることは？' }] : [] };
+      if (ix >= 1) {
+        const nm = days.map(() => (rnd() < 0.55 ? Math.round(8 + rnd() * 26) : 0));
+        people[p.id].nihongo = { mins: nm, minutes7: nm.slice(-7).reduce((a, b) => a + b, 0), minutesTotal: nm.reduce((a, b) => a + b, 0) + 120, days14: nm.filter((m) => m > 0).length,
+          lastDay: days[13 - [...nm].reverse().findIndex((m) => m > 0)] || '', streak: 2, rank: 'きいろ', lesson: '6 / 25' };
+      }
     });
     return { at: 'デモ', days, people };
   }
@@ -166,14 +171,33 @@
   // 一覧に出す小さな印（達成レベル＋％）
   function trainChip(id) {
     const t = trainOf(id); if (!t) return '';
-    if (t.passed) return '<span class="badge badge-ok">📚 NYUMON 合格</span>';
-    if (!t.started) return '<span class="badge badge-mute">📚 まだ始めていない</span>';
+    const nh = t.nihongo ? ` <span class="badge ${t.nihongo.minutes7 > 0 ? 'badge-gold' : 'badge-mute'}">🗾 日本語 ${t.nihongo.minutes7}分/7日</span>` : '';
+    if (t.nihongoOnly) return nh;
+    if (t.passed) return '<span class="badge badge-ok">📚 NYUMON 合格</span>' + nh;
+    if (!t.started) return '<span class="badge badge-mute">📚 まだ始めていない</span>' + nh;
     const idle = t.lastDay ? Math.round((todayYMD() - parseYMD(t.lastDay)) / 86400000) : null;
-    return `<span class="badge ${idle != null && idle >= 3 ? 'badge-warn' : 'badge-gold'}">📚 学習中 ${t.percent}%${idle != null && idle >= 3 ? `・${idle}日あき` : ''}</span>`;
+    return `<span class="badge ${idle != null && idle >= 3 ? 'badge-warn' : 'badge-gold'}">📚 学習中 ${t.percent}%${idle != null && idle >= 3 ? `・${idle}日あき` : ''}</span>` + nh;
+  }
+  // 日本語アプリ（SAMURAI NIHONGO）の分数。目標は 1日15分・できれば30分
+  function nihongoBlock(t) {
+    const n = t.nihongo; if (!n) return '';
+    const days = training.days || [];
+    const dots = days.map((d, i) => `<span class="tr-dot ${n.mins[i] >= 30 ? 'star' : n.mins[i] >= 15 ? 'on' : n.mins[i] > 0 ? 'low' : ''}" title="${esc(fmtDate(d))}：${n.mins[i]}分">${n.mins[i] || ''}</span>`).join('');
+    return `<div class="tr-nh">
+      <div class="tr-nh-head"><b>🗾 日本語アプリ（SAMURAI NIHONGO）</b>
+        <span>${n.rank ? 'ランク ' + esc(n.rank) + '・' : ''}${n.lesson ? 'レッスン ' + esc(n.lesson) + '・' : ''}連続 ${n.streak || 0}日${n.lastDay ? '・最後に学習した日 ' + esc(fmtDate(n.lastDay)) : '・まだ記録がありません'}</span></div>
+      <div class="tr-nums tr-nums-3">
+        <div><b>${n.days14}</b><span>日／14日</span></div>
+        <div><b>${n.minutes7}</b><span>分／7日</span></div>
+        <div><b>${n.minutesTotal}</b><span>分（合計）</span></div>
+      </div>
+      <div class="tr-days"><div class="tr-days-label">この14日（数字はその日の分数。15分でこい色・30分で⭐の色）</div><div class="tr-dots">${dots}</div></div>
+    </div>`;
   }
   // カルテのいちばん上に出すカード
   function trainCard(id) {
     const t = trainOf(id); if (!t) return '';
+    if (t.nihongoOnly) return `<section class="card card-pad train-card"><h2 class="card-title"><span class="mark"></span>学習<span class="tr-at">${esc(training.at || '')} 時点</span></h2>${nihongoBlock(t)}</section>`;
     const days = training.days || [];
     const dots = days.map((d, i) => `<span class="tr-dot ${t.activeDays[i] ? 'on' : ''}" title="${esc(fmtDate(d))}：${t.mins[i]}分">${t.mins[i] || ''}</span>`).join('');
     const rate = t.answered ? Math.round(t.correct * 100 / t.answered) : null;
@@ -200,6 +224,7 @@
           ${t.wrongNow.length ? `<ul class="tr-wrong">${t.wrongNow.map((w) => `<li><span>${esc(w.id)}</span> ${esc(w.jp)}</li>`).join('')}</ul>` : `<p class="empty">${t.started ? 'ありません' : 'まだ記録がありません'}</p>`}
           ${t.notes ? `<p class="tr-sub" style="margin-top:8px">本人が書いた文（アイデア・質問・ひと言）：${t.notes}件</p>` : ''}</div>
       </div>
+      ${nihongoBlock(t)}
     </section>`;
   }
   // 届いたら、いま出ている画面に書き足す

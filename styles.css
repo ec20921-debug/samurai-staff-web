@@ -434,3 +434,9 @@ body.portal-only .nav a:not([data-nav="portal"]),body.portal-only .biz{display:n
 .tr-wrong{margin:0;padding-left:18px;font-size:13px;line-height:1.7;}
 .tr-wrong span{font-size:11.5px;color:var(--ink-3);margin-right:4px;}
 @media (max-width:760px){.tr-top{grid-template-columns:1fr;}.tr-nums{grid-template-columns:repeat(2,minmax(0,1fr));}}
+.tr-nh{margin-top:18px;padding-top:16px;border-top:1px solid var(--line-2);}
+.tr-nh-head{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:10px;}
+.tr-nh-head span{font-size:12.5px;color:var(--ink-3);}
+.tr-nums-3{grid-template-columns:repeat(3,minmax(0,1fr));max-width:420px;text-align:left;}
+.tr-dot.low{background:#f3e7c4;color:#7a5f22;}
+.tr-dot.star{background:#c9a655;color:#fff;font-weight:700;}
