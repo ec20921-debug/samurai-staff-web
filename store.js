@@ -203,6 +203,18 @@
       return j;
     },
 
+    // ---------- 学習（教育アプリ NYUMON の進み具合。v7-operations の窓口が、名鑑のログインで役割を確かめて返す） ----------
+    async trainingProgress() {
+      if (!cloud || !cfg.opsUrl) return null;
+      const { data } = await sb.auth.getSession();
+      if (!data || !data.session) return null;
+      const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'training_progress', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
+      const j = await res.json();
+      if (!j || !j.ok || !j.people) return null; // 見られない役割・まだ窓口が無いときは、何も出さない
+      return j;
+    },
+
     // ---------- 給与の照合結果（毎日 23 時に GAS が書く。管理者だけ読める） ----------
     async listSalaryChecks() {
       if (!cloud) return [];

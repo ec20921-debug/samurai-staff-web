@@ -132,6 +132,80 @@
     try { leaves = await Store.listLeave(); } catch (e) { leaves = []; }
     try { reports = await Store.listSelfReports(); } catch (e) { reports = []; }
     try { salaryChecks = await Store.listSalaryChecks(); } catch (e) { salaryChecks = []; }
+    loadTraining(); // 学習は待たずに読む（窓口の返事に数秒かかる。届いたら画面に書き足す）
+  }
+
+  // ---------- 学習（教育アプリ NYUMON）----------
+  // 一覧では「達成レベル＋％」、カルテでは「14日の学習・できた問題・今まちがえている問題」を出す（2026-12-01 Daisuke「名鑑を見ればパッと分かるように」）
+  let training = null; // { at, days:[14日], people:{ スタッフID: {...} } }
+  function sampleTraining() { // デモ用の仮の数字（見た目を確かめるため）
+    const days = []; const t = todayYMD();
+    for (let i = 13; i >= 0; i--) days.push(ymdStr(new Date(t.getFullYear(), t.getMonth(), t.getDate() - i)));
+    const people = {};
+    staff.filter((p) => p.sample && p.status !== '退職').forEach((p, ix) => {
+      let seed = [...p.id].reduce((s, c) => s + c.charCodeAt(0), 0);
+      const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+      const mins = days.map(() => (rnd() < 0.6 ? Math.round(4 + rnd() * 14) : 0));
+      const passed = ix === 0; const started = ix !== 2;
+      const coreOk = !started ? 0 : passed ? 22 : Math.round(6 + rnd() * 12);
+      people[p.id] = { staffId: p.id, started, passed, level: passed ? 'NYUMON 合格' : started ? '学習中' : 'まだ始めていない',
+        percent: Math.round(coreOk * 100 / 24), coreOk, coreTotal: 24,
+        units: [{ label: 'BASIC（最初に覚えること）', core: true, ok: started ? 2 : 0, total: 2 }, { label: '安全と判定', core: true, ok: started ? 1 : 0, total: 1 }, { label: 'SAMURAI WASH', core: true, ok: Math.max(coreOk - 3, 0), total: 15 }, { label: '手伝うサービス（GLASS〜REPAIR）', core: false, ok: passed ? 20 : 0, total: 47 }],
+        exam: passed ? 'NYUMON-EXAM 19/20 pass' : '', mins: started ? mins : days.map(() => 0), activeDays: (started ? mins : days.map(() => 0)).map((m) => m > 0),
+        minutesTotal: started ? mins.reduce((s, m) => s + m, 0) + 40 : 0, minutes7: started ? mins.slice(-7).reduce((s, m) => s + m, 0) : 0, days14: started ? mins.filter((m) => m > 0).length : 0,
+        answered: started ? 60 : 0, correct: started ? 44 : 0, stamps: passed ? 3 : 0, notes: 1, firstDay: started ? days[0] : '', lastDay: started ? days[13] : '',
+        wrongNow: started && !passed ? [{ id: 'Q-S2-1', jp: 'ONRの、ふつうのまぜ方は？' }, { id: 'Q-S6-1', jp: 'ドアに泥のかたまりが付いている。はじめにすることは？' }] : [] };
+    });
+    return { at: 'デモ', days, people };
+  }
+  async function loadTraining() {
+    try { training = CLOUD ? await Store.trainingProgress() : sampleTraining(); } catch (e) { training = null; }
+    paintTraining();
+  }
+  const trainOf = (id) => (training && training.people && training.people[id]) || null;
+  // 一覧に出す小さな印（達成レベル＋％）
+  function trainChip(id) {
+    const t = trainOf(id); if (!t) return '';
+    if (t.passed) return '<span class="badge badge-ok">📚 NYUMON 合格</span>';
+    if (!t.started) return '<span class="badge badge-mute">📚 まだ始めていない</span>';
+    const idle = t.lastDay ? Math.round((todayYMD() - parseYMD(t.lastDay)) / 86400000) : null;
+    return `<span class="badge ${idle != null && idle >= 3 ? 'badge-warn' : 'badge-gold'}">📚 学習中 ${t.percent}%${idle != null && idle >= 3 ? `・${idle}日あき` : ''}</span>`;
+  }
+  // カルテのいちばん上に出すカード
+  function trainCard(id) {
+    const t = trainOf(id); if (!t) return '';
+    const days = training.days || [];
+    const dots = days.map((d, i) => `<span class="tr-dot ${t.activeDays[i] ? 'on' : ''}" title="${esc(fmtDate(d))}：${t.mins[i]}分">${t.mins[i] || ''}</span>`).join('');
+    const rate = t.answered ? Math.round(t.correct * 100 / t.answered) : null;
+    const ex = t.exam ? `<span class="badge ${t.passed ? 'badge-ok' : 'badge-warn'}">🎓 本番テスト ${esc(t.exam.replace(/^\S+\s+/, ''))}</span>` : '<span class="badge badge-mute">🎓 本番テスト まだ</span>';
+    return `<section class="card card-pad train-card">
+      <h2 class="card-title"><span class="mark"></span>学習（教育アプリ NYUMON）<span class="tr-at">${esc(training.at || '')} 時点</span></h2>
+      <div class="tr-top">
+        <div class="tr-level"><div class="tr-level-name">${esc(t.level)}</div>
+          <div class="tr-bar"><i style="width:${Math.min(t.percent, 100)}%"></i></div>
+          <div class="tr-sub">基本の問題 ${t.coreOk} / ${t.coreTotal} 問 できた（${t.percent}%）</div>
+          <div style="margin-top:8px">${ex}${t.stamps ? ` <span class="badge badge-gold">スタンプ ${t.stamps}</span>` : ''}</div></div>
+        <div class="tr-nums">
+          <div><b>${t.days14}</b><span>日／14日</span></div>
+          <div><b>${t.minutes7}</b><span>分／7日</span></div>
+          <div><b>${t.minutesTotal}</b><span>分（合計）</span></div>
+          <div><b>${rate == null ? '—' : rate + '%'}</b><span>正解率（${t.answered}問）</span></div>
+        </div>
+      </div>
+      <div class="tr-days"><div class="tr-days-label">この14日（数字はその日の分数）${t.lastDay ? `・最後に学習した日 ${esc(fmtDate(t.lastDay))}` : ''}</div><div class="tr-dots">${dots}</div></div>
+      <div class="two-col" style="margin-top:14px">
+        <div><div class="tr-h">単元ごと（できた問題）</div>
+          ${t.units.map((u) => `<div class="tr-unit"><span>${esc(u.label)}</span><span class="tr-unit-bar"><i style="width:${u.total ? Math.round(u.ok * 100 / u.total) : 0}%"></i></span><b>${u.ok}/${u.total}</b></div>`).join('')}</div>
+        <div><div class="tr-h">今まちがえている問題（いちばん新しい答え）</div>
+          ${t.wrongNow.length ? `<ul class="tr-wrong">${t.wrongNow.map((w) => `<li><span>${esc(w.id)}</span> ${esc(w.jp)}</li>`).join('')}</ul>` : `<p class="empty">${t.started ? 'ありません' : 'まだ記録がありません'}</p>`}
+          ${t.notes ? `<p class="tr-sub" style="margin-top:8px">本人が書いた文（アイデア・質問・ひと言）：${t.notes}件</p>` : ''}</div>
+      </div>
+    </section>`;
+  }
+  // 届いたら、いま出ている画面に書き足す
+  function paintTraining() {
+    document.querySelectorAll('[data-train]').forEach((el) => { el.innerHTML = trainChip(el.dataset.train); });
+    document.querySelectorAll('[data-train-card]').forEach((el) => { el.innerHTML = trainCard(el.dataset.trainCard); });
   }
   // 1人分を保存（本番は1行 upsert、デモは全員分を localStorage へ）
   // 保存に成功してから画面のデータを入れ替える（失敗したら何も変えない）
@@ -286,13 +360,14 @@
     if (!rows.length) { body.innerHTML = note + '<div class="card card-pad empty">条件に合うスタッフがいません。</div>'; return; }
     if (listState.mode === 'table') {
       body.innerHTML = note + `<div class="card table-wrap"><table class="tbl">
-        <thead><tr><th>名前</th><th>役職</th><th>雇用</th><th>年齢</th><th>誕生日</th><th>出身地</th><th>入社日（勤続）</th><th>できる作業</th><th>状態</th></tr></thead>
+        <thead><tr><th>名前</th><th>役職</th><th>雇用</th><th>年齢</th><th>誕生日</th><th>出身地</th><th>入社日（勤続）</th><th>できる作業</th><th>学習</th><th>状態</th></tr></thead>
         <tbody>${rows.map((p) => `<tr>
           <td><a class="who" href="#/staff/${esc(p.id)}">${avatar(p, 'av-40')}<span>${esc(p.nameEn)}<br><span style="font-weight:400;font-size:12px;color:var(--ink-3)">${esc(p.nickname)}</span></span></a></td>
           <td>${esc(p.role)}</td><td>${esc(p.employment)}</td><td>${age(p.birthday) ?? '—'}歳</td>
           <td>${fmtDate(p.birthday).replace(/^\d+年/, '')}</td><td>${esc(p.birthplace || '—')}</td>
           <td>${fmtDate(p.joinDate)}<br><span style="font-size:12px;color:var(--ink-3)">${tenure(p.joinDate)}</span></td>
           <td>${(p.skills || []).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</td>
+          <td data-train="${esc(p.id)}">${trainChip(p.id)}</td>
           <td>${statusBadge(p.status)}${p.sample ? ' <span class="badge badge-sample">サンプル</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`;
       return;
     }
@@ -307,6 +382,7 @@
           <div class="pcard-name">${esc(p.nameEn)}</div>
           <div class="pcard-nick">${esc(p.nickname || '')}${p.nameKm ? ` ・ <span class="km">${esc(p.nameKm)}</span>` : ''}</div>
           <div class="pcard-meta">${esc(p.role)} ・ ${age(p.birthday) ?? '—'}歳 ・ ${esc(p.birthplace || '—')}<br>勤続 ${tenure(p.joinDate)}</div>
+          <div class="pcard-train" data-train="${esc(p.id)}">${trainChip(p.id)}</div>
           <div>${(p.skills || []).slice(0, 4).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}${(p.skills || []).length > 4 ? `<span class="chip">+${p.skills.length - 4}</span>` : ''}</div>
         </div>
       </a>`).join('')}</div>`;
@@ -728,6 +804,7 @@
           <button class="btn" id="printBtn">印刷</button>
         </div>
       </div>
+      <div data-train-card="${esc(p.id)}" style="margin-bottom:16px">${trainCard(p.id)}</div>
       <div class="tabs">${tabBtn('basic', '基本情報')}${tabBtn('career', '職務経歴・夢')}${tabBtn('learn', '資格・学び')}${tabBtn('work', '勤務・休み')}${tabBtn('bday', '誕生日・好きなもの')}${tabBtn('notes', '面談メモ')}</div>
       ${panel('basic', (AI_ON ? aiBox : '') + basic)}${panel('career', career)}${panel('learn', learn)}${panel('work', workTab)}${panel('bday', bday)}${panel('notes', notes)}`;
   }
