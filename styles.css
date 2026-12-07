@@ -441,3 +441,27 @@ body.portal-only .nav a:not([data-nav="portal"]),body.portal-only .biz{display:n
 .tr-nums-3{grid-template-columns:repeat(3,minmax(0,1fr));max-width:420px;text-align:left;}
 .tr-dot.low{background:#f3e7c4;color:#7a5f22;}
 .tr-dot.star{background:#c9a655;color:#fff;font-weight:700;}
+
+/* ---------- 面談（雛形に沿って聞きながら書く） ---------- */
+.iv-start{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px dashed var(--line-2);}
+.iv-start-note{font-size:12.5px;color:var(--ink-3);}
+.iv-head{align-items:flex-start;gap:12px;flex-wrap:wrap;}
+.iv-toggle{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;white-space:nowrap;cursor:pointer;}
+.iv-toggle.is-off{color:var(--ink-3);cursor:default;}
+.iv-list{list-style:none;margin:0;padding:0;display:grid;gap:12px;}
+.iv-qhead{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+.iv-no{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;border-radius:50%;background:var(--sm-card);color:var(--sm-gold-bright);font-size:13px;font-weight:700;}
+.iv-at{margin-left:auto;font-size:12px;color:var(--ink-3);}
+.iv-say{margin-bottom:8px;}
+.iv-ja{font-size:16px;font-weight:500;line-height:1.6;}
+.iv-en{font-size:14px;color:var(--ink-2);line-height:1.5;}
+.iv-km{font-size:17px;line-height:1.9;margin-top:4px;}
+.iv-intro{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;margin:0 0 14px;}
+.iv-care{font-size:12.5px;color:var(--warn);background:var(--warn-soft);border-radius:6px;padding:6px 10px;margin-bottom:8px;}
+.iv-q textarea{width:100%;box-sizing:border-box;border:1px solid var(--line-2);border-radius:8px;padding:10px 12px;font:inherit;font-size:15px;resize:vertical;}
+.iv-copy{display:grid;gap:6px;margin:14px 0;font-size:13.5px;}
+.iv-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-bottom:40px;}
+@media (max-width:640px){.iv-actions .btn{flex:1;}.iv-ja{font-size:15px;}}
+@media print{.iv-actions,.iv-copy,.iv-toggle{display:none;}}
+.iv-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}
+@media (max-width:640px){.iv-meta{grid-template-columns:1fr;}}

@@ -817,10 +817,14 @@
       <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>面談・気づきのメモ</h2>
         <p class="page-sub" style="margin:-6px 0 12px">日本メンバーだけが見るメモです。</p>
         ${(p.notes || []).length ? [...p.notes].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((n) => `
-          <div class="memo"><div class="memo-meta">${fmtDate(n.date)} ・ ${esc(n.by || '—')}</div>${esc(n.text)}</div>`).join('') : '<p class="empty">メモはまだありません。</p>'}
+          <div class="memo"><div class="memo-meta">${n.kind ? `<span class="chip chip-gold">${esc(n.kind)}</span>` : ''}${fmtDate(n.date)} ・ ${esc(n.by || '—')}</div>${esc(n.text)}</div>`).join('') : '<p class="empty">メモはまだありません。</p>'}
         <div style="display:flex;gap:8px;margin-top:10px">
           <input id="quickNote" placeholder="メモを書き足す（例: 遅刻が続いたので声をかけた）" style="flex:1;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px">
           <button class="btn btn-dark" id="quickNoteBtn">追加</button>
+        </div>
+        <div class="iv-start">
+          <a class="btn btn-gold" href="#/interview/${esc(p.id)}">▶ 初回面談をはじめる</a>
+          <span class="iv-start-note">${ivDraft(p.id) ? '書きかけの面談があります（続きから書けます）' : '質問が順に出ます。答えを書くと聞いた時刻も残ります。'}</span>
         </div>
       </section>`;
 
@@ -865,6 +869,99 @@
     });
     bindAI(id);
     loadWork(id);
+  }
+
+  // ---------- 画面: 面談（雛形に沿って聞きながら書く） ----------
+  // 書きかけはこのタブの sessionStorage にだけ置く（読み込み直しても消えない・タブを閉じれば消える・端末に長く残さない）
+  const IV_KEY = (id) => 'smStaff.iv.' + id;
+  const ivDraft = (id) => { try { return JSON.parse(sessionStorage.getItem(IV_KEY(id)) || 'null'); } catch (e) { return null; } };
+  const ivSave = (id, d) => { try { sessionStorage.setItem(IV_KEY(id), JSON.stringify(d)); } catch (e) { /* 書けなくても画面の入力は残る */ } };
+  const ivClear = (id) => { try { sessionStorage.removeItem(IV_KEY(id)); } catch (e) { /* 無視 */ } };
+  const hm = (d = new Date()) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const IV_LANGS = ['クメール語', '日本語', '英語', 'まざっている'];
+  let ivKm = false; // クメール語も出す（本人に画面を見せるとき）
+
+  function viewInterview(id) {
+    const p = byId(id); const T = (window.INTERVIEW_TEMPLATES || {}).first;
+    if (!p || !T) return '<p class="empty">見つかりませんでした。</p>';
+    const d = ivDraft(id) || { tpl: 'first', startedAt: new Date().toISOString(), answers: {}, memo: '', interviewer: ME ? ME.displayName : '', lang: 'クメール語' };
+    ivSave(id, d);
+    const hasKm = T.questions.every((q) => q.km);
+    const say = (o, cls = '') => `<div class="iv-say ${cls}"><div class="iv-ja">${esc(o.ja)}</div><div class="iv-en">${esc(o.en)}</div>${hasKm && o.km ? `<div class="iv-km km" ${ivKm ? '' : 'hidden'}>${esc(o.km)}</div>` : ''}</div>`;
+    return `
+      <div class="crumb"><a href="#/staff">スタッフ一覧</a> ／ <a href="#/staff/${esc(p.id)}">${esc(p.nameEn)}</a> ／ ${esc(T.title)}</div>
+      <div class="page-head iv-head"><div><h1 class="page-title">${esc(T.title)}：${esc(p.nickname || p.nameEn)}</h1>
+        <p class="page-sub">はじめた時刻 ${hm(new Date(d.startedAt))}　答えを書くと、その質問を聞いた時刻が残ります。飛ばしてもかまいません。</p></div>
+        <label class="iv-toggle ${hasKm ? '' : 'is-off'}"><input type="checkbox" id="ivKm" ${ivKm && hasKm ? 'checked' : ''} ${hasKm ? '' : 'disabled'}> クメール語も出す${hasKm ? '' : '（校閲待ち）'}</label>
+      </div>
+      <div class="iv-meta">
+        <label class="field"><span>聞いた人</span><input id="ivWho" value="${esc(d.interviewer || '')}" placeholder="例: Daisuke・ロン君"></label>
+        <label class="field"><span>答えの言語</span><select id="ivLang">${opts(IV_LANGS, d.lang || 'クメール語')}</select></label>
+      </div>
+      ${say(T.intro, 'iv-intro')}
+      <ol class="iv-list">${T.questions.map((q, i) => { const a = d.answers[q.key] || {}; return `
+        <li class="card card-pad iv-q" data-key="${esc(q.key)}">
+          <div class="iv-qhead"><span class="iv-no">${i + 1}</span><b>${esc(q.label)}</b><span class="iv-at" data-at>${a.at ? esc(a.at) + ' に聞いた' : ''}</span></div>
+          ${say(q)}
+          ${q.care ? `<div class="iv-care">聞き方の注意：${esc(q.care)}</div>` : ''}
+          <textarea class="iv-a" rows="3" placeholder="答えを書く">${esc(a.a || '')}</textarea>
+        </li>`; }).join('')}
+        <li class="card card-pad iv-q"><div class="iv-qhead"><span class="iv-no">＋</span><b>そのほか気づいたこと</b></div>
+          <textarea id="ivMemo" rows="3" placeholder="表情・雰囲気・次に聞きたいことなど（日本メンバーだけが見ます）">${esc(d.memo || '')}</textarea></li>
+      </ol>
+      ${say(T.thanks, 'iv-intro')}
+      <div class="iv-copy">
+        ${!p.family ? '<label><input type="checkbox" id="ivCopyFamily" checked> 「家族」の答えを、カルテの「家族のメモ」にも写す</label>' : ''}
+        <label><input type="checkbox" id="ivCopyDream" checked> 「夢」の答えを、カルテの「夢・これから」に今日の日付で足す</label>
+      </div>
+      <div class="form-actions iv-actions">
+        <button class="btn" id="ivDiscard">書きかけを消す</button>
+        <a class="btn" href="#/staff/${esc(p.id)}">あとで続ける</a>
+        <button class="btn btn-gold" id="ivSaveBtn">面談メモとして保存</button>
+      </div>`;
+  }
+  function bindInterview(id) {
+    const p = byId(id); const T = (window.INTERVIEW_TEMPLATES || {}).first;
+    if (!p || !T) return;
+    const d = ivDraft(id);
+    const km = $('#ivKm');
+    if (km) km.addEventListener('change', () => { ivKm = km.checked; document.querySelectorAll('.iv-km').forEach((el) => { el.hidden = !ivKm; }); });
+    document.querySelectorAll('.iv-q[data-key]').forEach((li) => {
+      const ta = li.querySelector('textarea'); const key = li.dataset.key;
+      ta.addEventListener('input', () => {
+        const cur = d.answers[key] || {};
+        // 聞いた時刻＝最初に書きはじめた時刻（あとで書き直しても変えない）
+        if (!cur.at && ta.value.trim()) { cur.at = hm(); li.querySelector('[data-at]').textContent = cur.at + ' に聞いた'; }
+        cur.a = ta.value; d.answers[key] = cur; ivSave(id, d);
+      });
+    });
+    $('#ivMemo').addEventListener('input', (e) => { d.memo = e.target.value; ivSave(id, d); });
+    $('#ivWho').addEventListener('input', (e) => { d.interviewer = e.target.value; ivSave(id, d); });
+    $('#ivLang').addEventListener('change', (e) => { d.lang = e.target.value; ivSave(id, d); });
+    $('#ivDiscard').addEventListener('click', () => {
+      if (!confirm('書きかけの面談を消しますか？（保存した面談メモは消えません）')) return;
+      ivClear(id); location.hash = '#/staff/' + id;
+    });
+    $('#ivSaveBtn').addEventListener('click', async () => {
+      const answered = T.questions.filter((q) => ((d.answers[q.key] || {}).a || '').trim());
+      if (!answered.length && !(d.memo || '').trim()) { toast('まだ何も書かれていません'); return; }
+      const end = hm(); const start = hm(new Date(d.startedAt));
+      const who = (d.interviewer || '').trim() || (ME ? ME.displayName : '日本メンバー');
+      const lines = [`■ ${T.title}（${start}〜${end}）聞いた人: ${who}・答えの言語: ${d.lang || '—'}`];
+      answered.forEach((q) => { const a = d.answers[q.key]; lines.push('', `【${q.label}】${a.at ? '（' + a.at + '）' : ''}`, a.a.trim()); });
+      if ((d.memo || '').trim()) lines.push('', '【そのほか気づいたこと】', d.memo.trim());
+      const n = JSON.parse(JSON.stringify(p)); const today = ymdStr(todayYMD());
+      n.notes = n.notes || [];
+      n.notes.push({
+        date: today, by: ME ? ME.displayName : '日本メンバー', text: lines.join('\n'),
+        kind: T.title, tpl: d.tpl, interviewer: who, lang: d.lang || '', startedAt: d.startedAt, endedAt: new Date().toISOString(),
+        answers: answered.map((q) => ({ key: q.key, q: q.ja, a: d.answers[q.key].a.trim(), at: d.answers[q.key].at || '' })),
+      });
+      const ans = (k) => ((d.answers[k] || {}).a || '').trim();
+      const cf = $('#ivCopyFamily'); if (cf && cf.checked && ans('family') && !n.family) n.family = ans('family');
+      const cd = $('#ivCopyDream'); if (cd && cd.checked && ans('dream')) { n.dreams = n.dreams || []; n.dreams.push({ date: today, text: ans('dream') }); }
+      if (await persist(n)) { ivClear(id); profileTab = 'notes'; lastProfile = id; toast('面談メモを保存しました'); location.hash = '#/staff/' + id; }
+    });
   }
 
   // ---------- 画面: 編集 ----------
@@ -1320,10 +1417,11 @@
     const [page, id] = h.split('/');
     if (page !== 'edit') draft = null;
     const view = $('#view');
-    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'edit' ? 'staff' : page)));
+    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'edit' || page === 'interview' ? 'staff' : page)));
     if (page === 'staff' && id) { view.innerHTML = viewProfile(id); bindProfile(id); }
     else if (page === 'staff') { view.innerHTML = viewStaff(); bindStaff(); }
     else if (page === 'edit') { view.innerHTML = viewEdit(id || 'new'); bindEdit(id || 'new'); }
+    else if (page === 'interview' && id) { view.innerHTML = viewInterview(id); bindInterview(id); }
     else if (page === 'birthdays') { view.innerHTML = viewBirthdays(); }
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
