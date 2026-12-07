@@ -1391,12 +1391,81 @@
     portalToday = t || (portalToday && portalToday !== 'none' ? portalToday : 'none'); // 読めなかった時は前の表示を残す
     if ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || ME.role !== 'admin') route();
   }
+  // ---------- 入口の「みんなの場所」2026-12-07: 最後に打刻した場所を地図に出す（全部・経営だけ） ----------
+  // Daisuke「日本の人ならみんなの位置を見たい」「近いチームが磨きの応援に行ける」。リアルタイムの動きは Apple の「探す」で見る
+  let portalLoc = null, portalLocAt = 0, teamMap = null; // null＝まだ／'none'＝出さない／読めたもの
+  const LEAFLET = { js: 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js', jsSri: 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH',
+    css: 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css', cssSri: 'sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H' };
+  let leafletP = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletP) return leafletP;
+    leafletP = new Promise((ok, ng) => {
+      // 見た目（CSS）と本体（JS）の両方が届いてから描く。CSS より先に描くと、名前の札が印から離れる
+      let n = 0; const done = () => { if (++n === 2) ok(window.L); };
+      const fail = () => { leafletP = null; ng(new Error('地図を読めませんでした')); };
+      const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = LEAFLET.css; l.integrity = LEAFLET.cssSri; l.crossOrigin = 'anonymous';
+      l.onload = done; l.onerror = fail; document.head.appendChild(l);
+      const s = document.createElement('script'); s.src = LEAFLET.js; s.integrity = LEAFLET.jsSri; s.crossOrigin = 'anonymous';
+      s.onload = done; s.onerror = fail; document.head.appendChild(s);
+    });
+    return leafletP;
+  }
+  const locAgo = (p) => {
+    const pp = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Phnom_Penh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (p.date === pp) return '今日';
+    const days = Math.round((Date.parse(pp) - Date.parse(p.date)) / 86400000);
+    return days === 1 ? 'きのう' : `${days}日前`;
+  };
+  function viewPortalLoc() {
+    if (!CLOUD || !ME || (ME.role !== 'admin' && ME.role !== 'exec') || portalLoc === 'none') return '';
+    if (portalLoc === null) return '<h2 class="portal-sec">📍 みんなの場所</h2><p class="portal-today-wait">読み込み中…</p>';
+    const ps = portalLoc.people || [];
+    return `<h2 class="portal-sec">📍 みんなの場所（最後に打刻した場所・${esc(String(portalLoc.at || ''))} 時点）</h2>
+      ${ps.length ? `<div id="loc-map" class="loc-map" role="img" aria-label="スタッフの最後の打刻場所の地図"></div>
+      <div class="loc-list">${ps.map((p, i) => `
+        <a class="loc-row" href="https://www.google.com/maps?q=${encodeURIComponent(p.lat + ',' + p.lng)}" target="_blank" rel="noopener noreferrer" data-loc="${i}">
+          <span class="loc-dot ${p.working ? 'is-work' : ''}"></span>
+          <b>${esc(p.name)}</b>
+          <span>${p.working ? '仕事中（出勤）' : (p.kind === 'out' ? '退勤' : '出勤')}・${esc(locAgo(p))} ${esc(p.time || '')}</span>
+          <span class="portal-out">↗</span>
+        </a>`).join('')}</div>` : `<p class="empty">直近${esc(String(portalLoc.days || 14))}日に位置つきの打刻がありません。</p>`}
+      <p class="loc-note">出勤・退勤ボタンを押した場所です。今どこにいるか（動いている場所）は、iPhone の「探す」→「人を探す」で見てください。</p>`;
+  }
+  async function drawLocMap() {
+    const el = document.getElementById('loc-map');
+    if (!el || !portalLoc || portalLoc === 'none' || !(portalLoc.people || []).length) return;
+    let L; try { L = await loadLeaflet(); } catch (e) { el.textContent = '地図を読めませんでした（下の一覧から Google マップで開けます）'; return; }
+    if (!document.body.contains(el)) return;
+    if (teamMap) { try { teamMap.remove(); } catch (e) { /* 前の地図は捨てる */ } }
+    teamMap = L.map(el, { scrollWheelZoom: false });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(teamMap);
+    const pts = [], marks = [];
+    portalLoc.people.forEach((p) => {
+      const m = L.circleMarker([p.lat, p.lng], { radius: 9, weight: 2, color: '#fff', fillColor: p.working ? '#c8102e' : '#6b7280', fillOpacity: 0.95 }).addTo(teamMap);
+      m.bindTooltip(p.name, { permanent: true, direction: 'top', offset: [0, -8] });
+      pts.push([p.lat, p.lng]); marks.push(m);
+    });
+    if (pts.length === 1) teamMap.setView(pts[0], 15); else teamMap.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
+    document.querySelectorAll('[data-loc]').forEach((a) => a.addEventListener('mouseenter', () => { const m = marks[+a.dataset.loc]; if (m) m.openTooltip(); }));
+  }
+  async function loadPortalLoc() {
+    if (!CLOUD || !ME || (ME.role !== 'admin' && ME.role !== 'exec')) return;
+    if (portalLocAt && Date.now() - portalLocAt < 120000) { drawLocMap(); return; } // 2分に1回まで読み直す
+    portalLocAt = Date.now();
+    const who = ME; let t;
+    try { t = await Store.portalLocations(); } catch (e) { t = null; }
+    if (ME !== who || !ME) return;
+    portalLoc = t || (portalLoc && portalLoc !== 'none' ? portalLoc : 'none');
+    if ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || ME.role !== 'admin') route();
+  }
   const ROLE_LABEL = { admin: '全部', exec: '経営', member: 'メンバー' };
   const safeUrl = (u) => (/^https:\/\//.test(u) || /^#\//.test(u)) ? u : '#/portal';
   function viewPortal() {
     let head = `<div class="page-head"><div><h1 class="page-title">入口</h1><p class="page-sub">Samurai Motors ・ ${esc(ME ? ME.displayName : '')}（${esc(ROLE_LABEL[ME && ME.role] || '')}）</p></div></div>`;
     if (portalRows === null) return head + '<p class="empty">読み込み中…</p>';
     head += viewPortalToday();
+    head += viewPortalLoc();
     if (portalRows === 'error') return head + '<p class="empty">入口を読めませんでした。通信を確かめて、もう一度開いてください。</p>';
     if (!portalRows.length) return head + '<p class="empty">まだ何も登録されていません。</p>';
     const sections = [];
@@ -1461,7 +1530,7 @@
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }
-    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); }
+    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalLoc(); drawLocMap(); }
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else { view.innerHTML = viewHome(); }
     if (route._last !== h) { window.scrollTo(0, 0); route._last = h; }
@@ -1487,13 +1556,13 @@
     $('#staffApp').hidden = true;
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
-    portalRows = null; portalToday = null; portalTodayAt = 0;
+    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0;
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
   }
   async function signOut() {
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; document.body.classList.remove('portal-only');
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; document.body.classList.remove('portal-only');
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';
     $('#app').hidden = true; $('#staffApp').hidden = true; showLogin();

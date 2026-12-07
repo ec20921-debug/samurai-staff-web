@@ -203,6 +203,18 @@
       return j;
     },
 
+    // ---------- 入口の「みんなの場所」（最後に打刻した位置。v7-operations の窓口が役割を確かめ、全部・経営だけに返す）2026-12-07 ----------
+    async portalLocations() {
+      if (!cloud || !cfg.opsUrl) return null;
+      const { data } = await sb.auth.getSession();
+      if (!data || !data.session) return null;
+      const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'portal_locations', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
+      const j = await res.json();
+      if (!j || !j.ok || !Array.isArray(j.people)) return null; // 見られない役割・窓口がまだの時は、何も出さない
+      return j;
+    },
+
     // ---------- 学習（教育アプリ NYUMON の進み具合。v7-operations の窓口が、名鑑のログインで役割を確かめて返す） ----------
     async trainingProgress() {
       if (!cloud || !cfg.opsUrl) return null;

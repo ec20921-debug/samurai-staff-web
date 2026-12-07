@@ -466,3 +466,13 @@ body.portal-only .nav a:not([data-nav="portal"]),body.portal-only .biz{display:n
 @media print{.iv-actions,.iv-copy,.iv-toggle{display:none;}}
 .iv-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}
 @media (max-width:640px){.iv-meta{grid-template-columns:1fr;}}
+
+/* 入口の「みんなの場所」2026-12-07 */
+.loc-map{height:320px;border-radius:12px;border:1px solid var(--line, #e5e7eb);overflow:hidden;margin:0 0 10px;z-index:0;}
+.loc-list{display:grid;gap:6px;}
+.loc-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--card, #fff);border:1px solid var(--line, #e5e7eb);color:inherit;text-decoration:none;font-size:14px;}
+.loc-row span:nth-of-type(2){color:var(--ink-3);font-size:13px;flex:1;}
+.loc-dot{width:10px;height:10px;border-radius:50%;background:#6b7280;flex:none;}
+.loc-dot.is-work{background:#c8102e;}
+.loc-note{color:var(--ink-3);font-size:12px;margin:8px 0 0;}
+@media (max-width:600px){.loc-map{height:260px;}}
