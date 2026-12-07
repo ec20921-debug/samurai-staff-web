@@ -668,6 +668,31 @@
 
   // ---------- 画面: 個人カルテ ----------
   let profileTab = 'basic';
+  // ---------- 会社の端末（2026-12-07） ----------
+  const findMyBadge = (v) => v === 'オン' ? '<span class="badge badge-ok">オン</span>' : v === 'オフ' ? '<span class="badge badge-warn">オフ</span>' : `<span class="badge">${esc(v || '未確認')}</span>`;
+  function deviceTable(rows, withWho) {
+    if (!rows.length) return '<p class="empty">登録なし。「編集」の「会社の端末」から足せます。</p>';
+    const sorted = [...rows].sort((a, b) => (!!a.returned - !!b.returned) || String(a.no || '').localeCompare(String(b.no || '')));
+    return `<div class="table-wrap"><table class="tbl"><thead><tr><th>番号</th>${withWho ? '<th>持っている人</th>' : ''}<th>機種</th><th>シリアル</th><th>電話</th><th>Apple アカウント</th><th>「探す」</th><th>渡した日</th><th>メモ</th></tr></thead><tbody>
+      ${sorted.map((r) => `<tr${r.returned ? ' style="opacity:.55"' : ''}><td><b>${esc(r.no || '—')}</b></td>${withWho ? `<td><a href="#/staff/${esc(r._id)}">${esc(r._who)}</a></td>` : ''}<td>${esc(r.model || '—')}</td><td class="num">${esc(r.serial || '—')}</td><td class="num">${esc(r.phone || '—')}</td><td>${esc(r.appleId || '—')}</td><td>${findMyBadge(r.findMy)}</td><td>${r.handed ? fmtDate(r.handed) : '—'}${r.returned ? `<div class="lr-sub">${fmtDate(r.returned)} に返却</div>` : ''}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+  function viewDevices() {
+    const rows = [];
+    staff.forEach((p) => (p.devices || []).forEach((d) => rows.push({ ...d, _id: p.id, _who: p.nickname || p.nameEn })));
+    const out = rows.filter((r) => !r.returned);
+    // 同じ Apple アカウントが2台以上に入っていたら知らせる（「探す」で同じ人の物に見え、写真・連絡先も混ざる）
+    const seen = {}; out.forEach((r) => { const k = String(r.appleId || '').trim().toLowerCase(); if (k) (seen[k] = seen[k] || []).push(r); });
+    const dup = Object.keys(seen).filter((k) => seen[k].length > 1);
+    const offOrUnknown = out.filter((r) => r.findMy !== 'オン');
+    return `
+      <div class="page-head"><h1 class="page-title">会社の端末</h1></div>
+      <p class="page-sub">だれがどの端末を持っているか。返してもらった端末は薄く表示します。パスワードはここに書きません。</p>
+      ${dup.length ? `<div class="memo" style="border-color:var(--warn);background:var(--warn-soft)"><b>同じ Apple アカウントが複数の端末に入っています:</b> ${dup.map((k) => `${esc(k)}（${seen[k].map((r) => esc(r.no || '番号なし') + '・' + esc(r._who)).join(' / ')}）`).join('、')}。1台に1つずつにしてください。</div>` : ''}
+      ${offOrUnknown.length ? `<div class="memo"><b>「探す」がオンになっていない端末:</b> ${offOrUnknown.map((r) => esc(r.no || '番号なし') + '・' + esc(r._who)).join('、')}</div>` : ''}
+      <section class="card card-pad" style="margin-top:12px">${deviceTable(rows, true)}</section>`;
+  }
+
   function viewProfile(id) {
     const p = byId(id);
     if (!p) return `<div class="card card-pad">スタッフが見つかりません。<a href="#/staff">一覧へ戻る</a></div>`;
@@ -725,6 +750,9 @@
             <div class="fam-body"><b>${esc(f.name || '名前未確認')}</b> ・ ${esc(ageText(f.birthday))}
               <div class="lr-sub">${esc(bdText(f.birthday))}${fd != null && fd <= 60 ? ` ・ 誕生日まであと${fd}日` : ''}${f.note ? ` ・ ${esc(f.note)}` : ''}</div></div>
           </div>`; }).join('')}</div>` : '<p class="empty">まだ登録がありません。「編集」から、奥さん・子ども・両親などを1人ずつ足せます。</p>'}
+      </section>
+      <section class="card card-pad" style="margin-top:16px"><h2 class="card-title"><span class="mark"></span>会社の端末</h2>
+        ${deviceTable(p.devices || [], false)}
       </section>`;
 
     const learn = `
@@ -1034,6 +1062,8 @@
     salaryHistory: { cls: 're-salary', head: ['いつから', '月給（$）', 'メモ（昇給・入社時など）'], cols: [['date', 'month', ''], ['amount', 'number', '500'], ['note', 'text', '例: 昇給']], blank: { date: '', amount: '', note: '' } },
     gifts: { cls: 're-gift', head: ['年', '贈ったもの'], cols: [['year', 'text', '2026'], ['item', 'text', '']], blank: { year: String(new Date().getFullYear()), item: '' } },
     events: { cls: 're-event', head: ['日付', '種類', 'できごと', 'くわしく', '金額（$）', '返済', '返した額（$）', '証拠のリンク（Drive など）'], cols: [['date', 'date', ''], ['kind', 'select', ['病気・ケガ', 'お金の貸し借り', 'お祝い・支援', '家族のこと', '仕事のこと', 'その他']], ['title', 'text', '例: 帯状疱疹で通院・点滴'], ['detail', 'text', '例: ロン君が付き添い。14日分の薬'], ['amount', 'number', '100'], ['repay', 'select', ['', '返済なし', '未返済', '一部返済', '返済済み']], ['repaid', 'number', '0'], ['link', 'text', 'https://drive.google.com/...']], blank: { date: '', kind: '病気・ケガ', title: '', detail: '', amount: '', repay: '', repaid: '', link: '' } },
+    // 会社が渡した端末（iPhone など）。2026-12-07 Daisuke「名鑑にも入れて・重要な情報だから」。パスワード・パスコードは書かない
+    devices: { cls: 're-device', head: ['端末の番号', '機種', 'シリアル番号', '電話番号', 'Apple アカウント（メール）', '「探す」', '渡した日', '返してもらった日', 'メモ'], cols: [['no', 'text', 'SM-02'], ['model', 'text', '例: iPhone 12・64GB'], ['serial', 'text', ''], ['phone', 'tel', ''], ['appleId', 'text', '例: xxxx@icloud.com'], ['findMy', 'select', ['', 'オン', 'オフ', '未確認']], ['handed', 'date', ''], ['returned', 'date', ''], ['note', 'text', '例: 保証切れ・ケース付き']], blank: { no: '', model: '', serial: '', phone: '', appleId: '', findMy: '未確認', handed: '', returned: '', note: '' } },
     notes: { cls: 're-note', head: ['日付', '書いた人', 'メモ'], cols: [['date', 'date', ''], ['by', 'text', ''], ['text', 'text', '']], blank: { date: '', by: '', text: '' } }
   };
   function repeatBlock(key) {
@@ -1122,6 +1152,9 @@
             ${inp('em.phone', '緊急連絡先の電話', p.emergency && p.emergency.phone, 'tel')}
           </div>
         </section>
+
+        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>会社の端末（iPhone など）</h2>
+          <p class="page-sub" style="margin:-6px 0 10px">会社が渡した端末を1台1行で残します。返してもらったら「返してもらった日」を入れます（行は消さない）。<b>パスワード・画面ロックのパスコードはここに書かないでください。</b></p>${repeatBlock('devices')}</section>
 
         <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>今後の夢・これからどうしていきたいか</h2>
           <p class="page-sub" style="margin:-6px 0 10px">面談のたびに聞いた日を添えて書き足すと、気持ちの移り変わりが残ります。</p>${repeatBlock('dreams')}</section>
@@ -1225,6 +1258,7 @@
       });
       if (badDate) { alert(`${badDate} という日付はありません。日を選び直してください。`); return; }
       clean.notes = (clean.notes || []).filter((r) => r.text);
+      clean.devices = (clean.devices || []).filter((r) => r.no || r.model || r.serial || r.phone || r.appleId);
       clean.events = (clean.events || []).filter((r) => r.title || r.detail || r.amount);
       const isNew = id === 'new';
       if (isNew && CLOUD) {
@@ -1423,6 +1457,7 @@
     else if (page === 'edit') { view.innerHTML = viewEdit(id || 'new'); bindEdit(id || 'new'); }
     else if (page === 'interview' && id) { view.innerHTML = viewInterview(id); bindInterview(id); }
     else if (page === 'birthdays') { view.innerHTML = viewBirthdays(); }
+    else if (page === 'devices') { view.innerHTML = viewDevices(); }
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }

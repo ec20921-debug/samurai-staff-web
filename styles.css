@@ -232,6 +232,7 @@ dl.kv dt:first-of-type,dl.kv dd:first-of-type{border-top:0;}
 .dream-label span{font-weight:400;color:var(--ink-3);}
 .dream-text{font-size:16px;margin-top:4px;line-height:1.6;}
 .re-note{grid-template-columns:140px 120px 1fr 28px;}
+.re-device{grid-template-columns:90px 1fr 1fr 110px 1.3fr 90px 140px 140px 1fr 28px;}
 .re-event{grid-template-columns:140px 130px 1fr 1fr 80px 100px 80px 1fr 28px;}
 .row-head{display:grid;gap:8px;font-size:11.5px;color:var(--ink-3);margin-bottom:4px;}
 .form-foot{position:sticky;bottom:0;background:rgba(246,243,236,.95);backdrop-filter:blur(6px);
@@ -384,7 +385,7 @@ iframe.map{width:100%;height:220px;border:0;border-radius:10px;background:var(--
   .form-grid{grid-template-columns:1fr;}
   .form-grid .span2,.form-grid .span3{grid-column:auto;}
   .months{grid-template-columns:1fr 1fr;}
-  .re-edu,.re-qual,.re-train,.re-gift,.re-note,.re-event,.re-career,.re-dream,.re-family,.re-salary{grid-template-columns:1fr 28px;}
+  .re-edu,.re-qual,.re-train,.re-gift,.re-note,.re-device,.re-event,.re-career,.re-dream,.re-family,.re-salary{grid-template-columns:1fr 28px;}
   .row-head{display:none;}
   dl.kv{grid-template-columns:100px 1fr;}
 }
