@@ -302,7 +302,11 @@ dl.kv dt:first-of-type,dl.kv dd:first-of-type{border-top:0;}
 .t-en{display:block;}
 .t-km{display:block;font-size:.92em;color:var(--ink-2);line-height:1.6;}
 .t-stack{display:inline-block;}
-.s-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.s-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;}
+/* iPhone の Safari は日付の入力欄に固有の最小幅があり、2つ並べると箱が重なる（2026-12-09）→ 枠の幅に必ず収める */
+.s-row .field{min-width:0;}
+.field input[type="date"]{-webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;min-width:0;max-width:100%;min-height:40px;line-height:1.3;}
+.field input[type="date"]::-webkit-date-and-time-value{text-align:left;}
 .kind-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
 .kind{display:flex;align-items:center;gap:8px;border:1px solid var(--line-2);border-radius:10px;padding:10px;cursor:pointer;background:var(--surface);}
 .kind .t-stack{display:block;flex:1 1 auto;min-width:0;text-align:left;word-break:keep-all;}
