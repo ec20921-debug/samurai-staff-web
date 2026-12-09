@@ -1465,20 +1465,46 @@
     let head = `<div class="page-head"><div><h1 class="page-title">入口</h1><p class="page-sub">Samurai Motors ・ ${esc(ME ? ME.displayName : '')}（${esc(ROLE_LABEL[ME && ME.role] || '')}）</p></div></div>`;
     if (portalRows === null) return head + '<p class="empty">読み込み中…</p>';
     head += viewPortalToday();
-    head += viewPortalLoc();
-    if (portalRows === 'error') return head + '<p class="empty">入口を読めませんでした。通信を確かめて、もう一度開いてください。</p>';
-    if (!portalRows.length) return head + '<p class="empty">まだ何も登録されていません。</p>';
+    // 2026-12-09 Daisuke「数字とか経営者が必要なやつを最初に、その下にスタッフがどこにいるかの地図。スクロールして下に行けばいい」→ 地図はタイルの下
+    const tail = viewPortalLoc();
+    if (portalRows === 'error') return head + '<p class="empty">入口を読めませんでした。通信を確かめて、もう一度開いてください。</p>' + tail;
+    if (!portalRows.length) return head + '<p class="empty">まだ何も登録されていません。</p>' + tail;
     const sections = [];
     portalRows.forEach((r) => { let s = sections.find((x) => x.name === r.section); if (!s) sections.push(s = { name: r.section, rows: [] }); s.rows.push(r); });
     return head + sections.map((s) => `
       <h2 class="portal-sec">${esc(s.name)}</h2>
-      <div class="portal-grid">${s.rows.map((r) => { const u = safeUrl(String(r.url || '')); const out = u.startsWith('https://'); return `
-        <a class="portal-tile" href="${esc(u)}"${out ? ' target="_blank" rel="noopener noreferrer"' : ''}>
+      <div class="portal-grid">${s.rows.map((r) => { const u = safeUrl(String(r.url || '')); const out = u.startsWith('https://'); const num = tileNum(r); return `
+        <a class="portal-tile${num ? ' has-num' : ''}" href="${esc(u)}"${out ? ' target="_blank" rel="noopener noreferrer"' : ''}${num && r.note ? ` title="${esc(r.note)}"` : ''}>
           <span class="portal-ico">${esc(r.icon || '•')}</span>
-          <span class="portal-txt"><b>${esc(r.title)}</b>${r.note ? `<small>${esc(r.note)}</small>` : ''}</span>
+          <span class="portal-txt"><b>${esc(r.title)}</b>${num ? `<strong class="portal-num">${esc(num.v)}</strong>${num.s ? `<small>${esc(num.s)}</small>` : ''}` : (r.note ? `<small>${esc(r.note)}</small>` : '')}</span>
           ${out ? '<span class="portal-out">↗</span>' : ''}
         </a>`; }).join('')}
-      </div>`).join('');
+      </div>`).join('') + tail;
+  }
+  // ---------- タイルの数字 2026-12-09 ----------
+  // Daisuke「数字で置けるものは数字を置いてもらった方が分かりやすい。パッと詳細を見たかったら飛ぶ」
+  // どのタイルにどの数字を出すかは portal_links の metric（合言葉）で決める。数字は v7-operations の窓口 portal_tiles が、
+  // 役割を確かめて見せてよい分だけ返す。読めない・まだ無い時は、今までどおり ひとこと（note）を出す
+  let portalTiles = null, portalTilesAt = 0; // null＝まだ／'none'＝出さない／読めたもの
+  function tileNum(r) {
+    const k = String(r.metric || '');
+    if (!k) return null;
+    if (k === 'leaves') { // 休暇の承認待ちは、名鑑がもう読んでいる（全部の人だけ）
+      if (!ME || ME.role !== 'admin') return null;
+      const n = pendingCount();
+      return { v: n ? `承認待ち ${n}件` : '承認待ち なし', s: '' };
+    }
+    const t = portalTiles && portalTiles !== 'none' && portalTiles.tiles ? portalTiles.tiles[k] : null;
+    return t && t.v ? { v: String(t.v).slice(0, 40), s: String(t.s || '').slice(0, 60) } : null;
+  }
+  async function loadPortalTiles() {
+    if (portalTiles === 'none' || (portalTilesAt && Date.now() - portalTilesAt < 180000)) return; // 3分に1回まで
+    portalTilesAt = Date.now();
+    const who = ME; let t;
+    try { t = await Store.portalTiles(); } catch (e) { t = null; }
+    if (ME !== who || !ME) return;
+    portalTiles = t || (portalTiles && portalTiles !== 'none' ? portalTiles : 'none'); // 読めなかった時は前の表示を残す
+    if (portalTiles !== 'none' && ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || ME.role !== 'admin')) route();
   }
   async function bindPortal() {
     if (portalRows !== null) return;
@@ -1530,7 +1556,7 @@
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }
-    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalLoc(); drawLocMap(); }
+    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); }
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else { view.innerHTML = viewHome(); }
     if (route._last !== h) { window.scrollTo(0, 0); route._last = h; }
@@ -1556,13 +1582,13 @@
     $('#staffApp').hidden = true;
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
-    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0;
+    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0;
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
   }
   async function signOut() {
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; document.body.classList.remove('portal-only');
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; document.body.classList.remove('portal-only');
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';
     $('#app').hidden = true; $('#staffApp').hidden = true; showLogin();

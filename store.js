@@ -32,8 +32,13 @@
   const DEMO_PORTAL = [
     { section: '名鑑', title: '名鑑ホーム', note: '誕生日・新しい人', url: '#/home', icon: '◆' },
     { section: '名鑑', title: 'スタッフ一覧', note: '', url: '#/staff', icon: '◉' },
-    { section: '名鑑', title: '休暇申請', note: '承認する', url: '#/leaves', icon: '✉' },
+    { section: '名鑑', title: '休暇申請', note: '承認する', url: '#/leaves', icon: '✉', metric: 'leaves' },
+    { section: '数字（デモ・架空）', title: '入金待ち', note: '作業は終わって まだ入金されていないもの', url: '#/portal', icon: '💵', metric: 'pay_wait' },
+    { section: '数字（デモ・架空）', title: '週の売上', note: '日曜〜土曜', url: '#/portal', icon: '📈', metric: 'week_sales' },
+    { section: '数字（デモ・架空）', title: '数字がまだ無いタイル', note: 'ひとことがそのまま出る', url: '#/portal', icon: '🗒', metric: 'none_yet' },
   ];
+  // デモ用の架空の数字（本番では v7-operations の窓口 portal_tiles が返す）
+  const DEMO_TILES = { ok: true, at: '12:00', tiles: { pay_wait: { v: '123$・5台', s: '1/2 から・2社' }, week_sales: { v: '今週 45$・2台', s: '先週 67$・3台' } } };
 
   const Store = {
     mode: cloud ? 'cloud' : 'demo',
@@ -184,7 +189,7 @@
     // ---------- 入口（ポータル）のリンク。自分の役割に出してよいものだけが届く（RLS）2026-11-21 ----------
     async listPortalLinks() {
       if (!cloud) return clone(DEMO_PORTAL);
-      const { data, error } = await sb.from('portal_links').select('section, title, note, url, icon').order('sort').order('id');
+      const { data, error } = await sb.from('portal_links').select('section, title, note, url, icon, metric').order('sort').order('id');
       if (error) fail(error);
       return data || [];
     },
@@ -200,6 +205,19 @@
         body: JSON.stringify({ action: 'portal_today', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
       const j = await res.json();
       if (!j || !j.ok || !Array.isArray(j.cards)) fail((j && j.error) || '読めませんでした');
+      return j;
+    },
+
+    // ---------- 入口の「タイルの数字」2026-12-09（入金待ち・週の売上 など。portal_today と同じ守り＝窓口が役割を確かめて、見せてよい分だけ返す） ----------
+    async portalTiles() {
+      if (!cloud) return clone(DEMO_TILES);
+      if (!cfg.opsUrl) return null;
+      const { data } = await sb.auth.getSession();
+      if (!data || !data.session) return null;
+      const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'portal_tiles', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
+      const j = await res.json();
+      if (!j || !j.ok || !j.tiles || typeof j.tiles !== 'object') return null; // 窓口がまだの時・見られない役割は、数字なし（ひとことを出す）
       return j;
     },
 
