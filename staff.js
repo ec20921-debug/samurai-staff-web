@@ -16,6 +16,7 @@
     my_requests: 'Your requests', none_yet: 'No requests yet.', st_pending: 'Waiting', st_approved: 'Approved',
     st_rejected: 'Not approved', st_cancelled: 'Cancelled', cancel_req: 'Cancel this request', days: '{n} days',
     admin_note: 'Note from the Japan team', urgent_tip: 'If it is urgent, please also tell your leader on Telegram.',
+    login_help: 'If you cannot sign in, or you signed out, please ask Mr. Suzuki.', signout_confirm: 'Sign out? To sign in again, you need to ask Mr. Suzuki.',
     signout: 'Sign out', signin: 'Sign in', login_id: 'Login ID', password: 'Password', login_failed: 'Login failed. Check your ID and password.',
     // 自分のこと
     tab_leave: 'Day off', tab_me: 'About me', me_title: 'Tell us about yourself',
@@ -38,6 +39,7 @@
   };
   // 日本語（ロン君など日本語が分かるスタッフ向け・やさしい言い方）
   const JA = {
+    login_help: 'ログインできないとき・ログアウトしてしまったときは、鈴木に聞いてください。', signout_confirm: 'ログアウトしますか？ もう一度入るには、鈴木に聞く必要があります。',
     signin: 'ログイン', login_id: 'ログインID', password: 'パスワード', login_failed: 'ログインできません。IDとパスワードを確かめてください。',
     hello: 'こんにちは、{name}さん', request_title: '休みを申請する', from: '開始日', to: '終了日', type: '種類',
     type_dayoff: '休み', type_sick: '病気', type_family: '家族の用事', type_other: 'その他',
@@ -134,7 +136,8 @@
         </div>
         <div id="sBody"></div>
       </div>`;
-    root.querySelector('#sOut').addEventListener('click', onSignOut);
+    // 2026-12-09 Daisuke「ログインは一度入ったらそのままで。ログアウトしてしまったときは鈴木に聞いて」→ うっかり押しても出ないよう確かめる
+    root.querySelector('#sOut').addEventListener('click', () => { if (window.confirm(Tplain('signout_confirm'))) onSignOut(); });
     bindLangSwitch(root, () => render(me, root, onSignOut));
     root.querySelectorAll('[data-stab]').forEach((b) => b.addEventListener('click', () => { TAB = b.dataset.stab; render(me, root, onSignOut); }));
     const body = root.querySelector('#sBody');
@@ -300,7 +303,7 @@
     const slot = root.querySelector('#loginLang');
     slot.innerHTML = langSwitch();
     const set = (sel, key) => { const el = root.querySelector(sel); if (el) { el.textContent = Tplain(key); el.classList.toggle('km', LANG === 'km'); } };
-    set('#lblId', 'login_id'); set('#lblPw', 'password'); set('#loginSubmit', 'signin');
+    set('#lblId', 'login_id'); set('#lblPw', 'password'); set('#loginSubmit', 'signin'); set('#loginHelp', 'login_help');
     bindLangSwitch(slot, () => renderLogin(root));
   }
   const loginFailedText = () => Tplain('login_failed');
