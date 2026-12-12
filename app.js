@@ -576,6 +576,7 @@
   function updateBadge() {
     const el = $('#leaveBadge'); if (el) { const n = pendingCount(); el.textContent = n; el.hidden = !n; }
     const sr = $('#srBadge'); if (sr) { const n = reports.filter((r) => r.status === 'pending').length; sr.textContent = n; sr.hidden = !n; }
+    updateAlertBadges();
   }
 
   // ---------- 画面: 自己申告（本人が送った「自分のこと」を確認して名鑑へ） ----------
@@ -1373,23 +1374,69 @@
   let portalRows = null;
   let portalToday = null, portalTodayAt = 0; // 今日の数字: null＝まだ／'none'＝出さない（デモ・読めない）／読めたもの
   function viewPortalToday() {
-    if (!CLOUD || portalToday === 'none') return '';
-    if (portalToday === null) return '<p class="portal-today-wait">今日の数字を読み込み中…</p>';
+    if (portalToday === 'none') return '';
+    if (portalToday === null) return '<h2 class="sec-head">今日</h2><div class="skeleton-row"><i></i><i></i><i></i><i></i></div>';
     const t = portalToday;
-    return `<h2 class="portal-sec">今日（プノンペン ${esc(String(t.date || ''))}・${esc(String(t.at || ''))} 時点）</h2>
+    return `<h2 class="sec-head">今日<small>プノンペン ${esc(String(t.at || ''))} 時点</small></h2>
       <div class="today-grid">${t.cards.map((c) => `
-        <div class="today-card"><div class="today-head"><span>${esc(c.icon || '')}</span><b>${esc(c.title || '')}</b></div>
+        <div class="today-card"><div class="today-head"><span class="today-ico">${esc(c.icon || '')}</span><b>${esc(c.title || '')}</b></div>
           ${(c.lines || []).slice(0, 12).map((l) => `<div class="today-line">${esc(l)}</div>`).join('')}</div>`).join('')}
       </div>`;
   }
+  // ---------- ホームのいちばん上「対応が必要」2026-12-09 ----------
+  // Daisuke「無入金は赤だな」。入金待ち・在庫（GAS の alerts）＋ 休暇の承認待ち・自己申告・新しい要望（名鑑の中の数）を、
+  // 急ぐもの（赤）→ 気にしておくもの（黄）→ 大丈夫（緑）の順に並べる。大丈夫なものは小さくまとめて、赤を目立たせる
+  function localAlerts() {
+    if (!ME || ME.role !== 'admin') return [];
+    const out = [];
+    const lv = pendingCount();
+    if (lv) out.push({ key: 'leaves', icon: '✉', title: '休暇の承認待ち', tone: 'warn', summary: `${lv}件`, href: '#/leaves', lines: [] });
+    const sr = reports.filter((r) => r.status === 'pending').length;
+    if (sr) out.push({ key: 'reports', icon: '✎', title: '自己申告の確認待ち', tone: 'warn', summary: `${sr}件`, href: '#/reports', lines: [] });
+    const fb = (window.FeedbackBox && FeedbackBox.newCount) ? FeedbackBox.newCount() : 0;
+    if (fb) out.push({ key: 'feedback', icon: '✉︎', title: '新しい要望', tone: 'warn', summary: `${fb}件`, href: '#/feedback', lines: [] });
+    return out;
+  }
+  const TONE_RANK = { alert: 0, warn: 1, ok: 2 };
+  function allAlerts() {
+    const remote = (portalToday && portalToday !== 'none' && Array.isArray(portalToday.alerts)) ? portalToday.alerts : [];
+    return remote.concat(localAlerts()).slice().sort((a, b) => (TONE_RANK[a.tone] ?? 1) - (TONE_RANK[b.tone] ?? 1));
+  }
+  function viewAlerts() {
+    if (portalToday === null) return '<h2 class="sec-head">対応が必要</h2><div class="skeleton-row"><i></i><i></i></div>';
+    const list = allAlerts();
+    const hot = list.filter((a) => a.tone !== 'ok'), calm = list.filter((a) => a.tone === 'ok');
+    const card = (a) => {
+      const tag = a.href ? 'a' : 'div';
+      return `<${tag} class="alert-card tone-${esc(a.tone || 'warn')}"${a.href ? ` href="${esc(safeUrl(a.href))}"` : ''}>
+        <div class="alert-top"><span class="alert-ico">${esc(a.icon || '')}</span><span class="alert-title">${esc(a.title || '')}</span>${a.href ? '<span class="alert-go">›</span>' : ''}</div>
+        <div class="alert-sum">${esc(a.summary || '')}</div>
+        ${(a.lines || []).length ? `<ul class="alert-lines">${a.lines.slice(0, 8).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+      </${tag}>`;
+    };
+    return `<h2 class="sec-head">対応が必要${hot.length ? `<span class="sec-count">${hot.length}</span>` : ''}</h2>
+      ${hot.length ? `<div class="alert-grid">${hot.map(card).join('')}</div>` : '<div class="all-clear">✓ いま急いで対応が必要なものはありません</div>'}
+      ${calm.length ? `<div class="calm-row">${calm.map((a) => `<span class="calm-chip">${esc(a.icon || '')} ${esc(a.title)}：${esc(a.summary || '')}</span>`).join('')}</div>` : ''}`;
+  }
+  // メニューのバッジ（ホームの赤い数・在庫の少ない数）
+  function updateAlertBadges() {
+    const hot = allAlerts().filter((a) => a.tone === 'alert').length;
+    const inv = (portalToday && portalToday !== 'none' && Array.isArray(portalToday.alerts)) ? portalToday.alerts.find((a) => a.key === 'inventory') : null;
+    const invLow = inv && inv.tone === 'alert';
+    const set = (id, n, show) => { const el = document.getElementById(id); if (!el) return; if (n != null) el.textContent = n; el.hidden = !show; };
+    set('alertBadge', hot, hot > 0); set('tbAlert', null, hot > 0);
+    set('invBadge', '!', !!invLow); set('tbInv', null, !!invLow);
+    set('tbLeave', null, ME && ME.role === 'admin' && pendingCount() > 0);
+  }
   async function loadPortalToday() {
-    if (!CLOUD || (portalTodayAt && Date.now() - portalTodayAt < 180000)) return; // 3分に1回まで
+    if (portalTodayAt && Date.now() - portalTodayAt < 180000) return; // 3分に1回まで
     portalTodayAt = Date.now();
     const who = ME; let t;
     try { t = await Store.portalToday(); } catch (e) { t = null; }
     if (ME !== who || !ME) return;
     portalToday = t || (portalToday && portalToday !== 'none' ? portalToday : 'none'); // 読めなかった時は前の表示を残す
-    if ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || ME.role !== 'admin') route();
+    updateAlertBadges();
+    if (curPage() === 'portal') route();
   }
   // ---------- 入口の「みんなの場所」2026-12-07: 最後に打刻した場所を地図に出す（全部・経営だけ） ----------
   // Daisuke「日本の人ならみんなの位置を見たい」「近いチームが磨きの応援に行ける」。リアルタイムの動きは Apple の「探す」で見る
@@ -1457,22 +1504,38 @@
     try { t = await Store.portalLocations(); } catch (e) { t = null; }
     if (ME !== who || !ME) return;
     portalLoc = t || (portalLoc && portalLoc !== 'none' ? portalLoc : 'none');
-    if ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || ME.role !== 'admin') route();
+    if (curPage() === 'portal') route();
   }
   const ROLE_LABEL = { admin: '全部', exec: '経営', member: 'メンバー' };
   const safeUrl = (u) => (/^https:\/\//.test(u) || /^#\//.test(u)) ? u : '#/portal';
+  // ---------- ホーム（旧「入口」）2026-12-09 作り直し ----------
+  // 上から「あいさつ → 対応が必要（赤） → 今日の数字 → みんなの場所 → よく使うリンク」。
+  // 毎日開いて、まず「今やること」が目に入る順にした（数字の一覧より先に、赤いもの）
+  function greet() {
+    const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+    return h < 4 ? 'おつかれさまです' : h < 11 ? 'おはようございます' : h < 18 ? 'こんにちは' : 'おつかれさまです';
+  }
+  function todayLabel() {
+    return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
+  }
   function viewPortal() {
-    let head = `<div class="page-head"><div><h1 class="page-title">入口</h1><p class="page-sub">Samurai Motors ・ ${esc(ME ? ME.displayName : '')}（${esc(ROLE_LABEL[ME && ME.role] || '')}）</p></div></div>`;
-    if (portalRows === null) return head + '<p class="empty">読み込み中…</p>';
+    const name = ME ? String(ME.displayName || '').replace(/（.*?）$/, '') : '';
+    let head = `<section class="hero">
+        <div><p class="hero-date">${esc(todayLabel())}・Samurai Motors</p>
+          <h1 class="hero-title">${esc(greet())}、${esc(name)}さん</h1></div>
+        <span class="role-chip">${esc(ROLE_LABEL[ME && ME.role] || '')}</span>
+      </section>`;
+    head += viewAlerts();
     head += viewPortalToday();
     // 2026-12-09 Daisuke「数字とか経営者が必要なやつを最初に、その下にスタッフがどこにいるかの地図。スクロールして下に行けばいい」→ 地図はタイルの下
     const tail = viewPortalLoc();
-    if (portalRows === 'error') return head + '<p class="empty">入口を読めませんでした。通信を確かめて、もう一度開いてください。</p>' + tail;
-    if (!portalRows.length) return head + '<p class="empty">まだ何も登録されていません。</p>' + tail;
+    if (portalRows === null) return head + '<h2 class="sec-head">リンク</h2><div class="skeleton-row"><i></i><i></i><i></i></div>' + tail;
+    if (portalRows === 'error') return head + '<p class="empty">リンクを読めませんでした。通信を確かめて、もう一度開いてください。</p>' + tail;
+    if (!portalRows.length) return head + tail;
     const sections = [];
     portalRows.forEach((r) => { let s = sections.find((x) => x.name === r.section); if (!s) sections.push(s = { name: r.section, rows: [] }); s.rows.push(r); });
     return head + sections.map((s) => `
-      <h2 class="portal-sec">${esc(s.name)}</h2>
+      <h2 class="sec-head">${esc(s.name)}</h2>
       <div class="portal-grid">${s.rows.map((r) => { const u = safeUrl(String(r.url || '')); const out = u.startsWith('https://'); const num = tileNum(r); return `
         <a class="portal-tile${num ? ' has-num' : ''}" href="${esc(u)}"${out ? ' target="_blank" rel="noopener noreferrer"' : ''}${num && r.note ? ` title="${esc(r.note)}"` : ''}>
           <span class="portal-ico">${esc(r.icon || '•')}</span>
@@ -1504,7 +1567,7 @@
     try { t = await Store.portalTiles(); } catch (e) { t = null; }
     if (ME !== who || !ME) return;
     portalTiles = t || (portalTiles && portalTiles !== 'none' ? portalTiles : 'none'); // 読めなかった時は前の表示を残す
-    if (portalTiles !== 'none' && ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || ME.role !== 'admin')) route();
+    if (portalTiles !== 'none' && curPage() === 'portal') route();
   }
   async function bindPortal() {
     if (portalRows !== null) return;
@@ -1513,7 +1576,71 @@
     catch (e) { rows = 'error'; }
     if (ME !== who || !ME) return; // 読んでいる間にログアウト・入り直しがあったら捨てる
     portalRows = rows;
-    if ((location.hash.replace(/^#\/?/, '') || 'portal').split('/')[0] === 'portal' || (ME && ME.role !== 'admin')) route();
+    if (curPage() === 'portal') route();
+  }
+
+  // ---------- 在庫（洗車用品）2026-12-09 Daisuke「在庫のボタンほしいな」 ----------
+  // 読むだけ。数を入れるのは現場の棚卸し（現場アプリ）。少ないもの（ライン以下）を上に赤で出す
+  let invData = null, invAt = 0, invFilter = 'all'; // null＝まだ／'error'＝読めない／読めたもの
+  function viewInventory() {
+    const head = `<div class="page-head"><div><h1 class="page-title">在庫</h1>
+      <p class="page-sub">洗車用品の数です。数は金曜の棚卸し（現場アプリ）で入ります。少ないライン以下は赤になります。</p></div></div>`;
+    if (invData === null) return head + '<div class="skeleton-list"><i></i><i></i><i></i><i></i></div>';
+    if (invData === 'error') return head + '<div class="card card-pad empty">在庫を読めませんでした。通信を確かめて、もう一度開いてください。</div>';
+    const items = invData.items || [];
+    const low = items.filter((x) => x.low).length;
+    const unknown = items.filter((x) => x.count === null).length;
+    const shown = invFilter === 'low' ? items.filter((x) => x.low) : items;
+    const lc = invData.lastCounted ? fmtDate(invData.lastCounted) : '—';
+    const bar = (x) => {
+      if (x.count === null) return '<div class="inv-bar is-none"><i style="width:0"></i></div>';
+      const full = Math.max(x.line * 2, x.count, 1);
+      return `<div class="inv-bar ${x.low ? 'is-low' : ''}"><i style="width:${Math.round(Math.min(1, x.count / full) * 100)}%"></i><b style="left:${Math.round(x.line / full * 100)}%" title="少ないライン"></b></div>`;
+    };
+    return head + `
+      <div class="inv-summary">
+        <div class="inv-stat ${low ? 'tone-alert' : 'tone-ok'}"><span>少ない品目</span><b>${low}</b></div>
+        <div class="inv-stat"><span>品目</span><b>${items.length}</b></div>
+        <div class="inv-stat ${invData.countedThisWeek ? '' : 'tone-warn'}"><span>最後の棚卸し</span><b class="inv-date">${esc(lc)}</b><small>${invData.countedThisWeek ? '今週は数えました' : '今週はまだです'}</small></div>
+      </div>
+      <div class="seg" role="tablist">
+        <button class="seg-btn ${invFilter === 'all' ? 'on' : ''}" data-invf="all">すべて（${items.length}）</button>
+        <button class="seg-btn ${invFilter === 'low' ? 'on' : ''}" data-invf="low">少ないものだけ（${low}）</button>
+      </div>
+      ${shown.length ? `<div class="card inv-list">${shown.map((x) => `
+        <div class="inv-row ${x.low ? 'is-low' : ''}">
+          <div class="inv-ph">${/^https:\/\//.test(String(x.photo || '')) ? `<img src="${esc(x.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-zoom="${esc(x.photo)}" data-cap="${esc(x.name)}">` : '<span>📦</span>'}</div>
+          <div class="inv-name"><b>${esc(x.name)}</b><small>少ないライン ${esc(String(x.line))}${esc(x.unit)}${x.counted ? `・${esc(fmtDate(x.counted))} に数えた` : ''}</small></div>
+          ${bar(x)}
+          <div class="inv-count">${x.count === null ? '<span class="inv-na">未計数</span>' : `<b>${esc(String(x.count))}</b><small>${esc(x.unit)}</small>`}${x.low ? '<span class="badge badge-alert">補充</span>' : ''}</div>
+        </div>`).join('')}</div>` : '<div class="card card-pad empty">少ない品目はありません。</div>'}
+      ${unknown ? `<p class="inv-note">「未計数」は、まだ棚卸しで数えていない品目です。</p>` : ''}
+      <p class="inv-note">${esc(String(invData.at || ''))} 時点（数分ごとに読み直します）</p>`;
+  }
+  function bindInventory() {
+    document.querySelectorAll('[data-invf]').forEach((b) => b.addEventListener('click', () => { invFilter = b.dataset.invf; route(); }));
+    // 写真を押すと大きく見る（2026-12-12 Daisuke「写真があるとすぐ分かって助かる」）
+    document.querySelectorAll('.inv-ph img[data-zoom]').forEach((im) => {
+      im.addEventListener('error', () => { im.replaceWith(Object.assign(document.createElement('span'), { textContent: '📦' })); });
+      im.addEventListener('click', () => {
+        const box = document.createElement('div'); box.className = 'inv-zoom'; box.setAttribute('role', 'dialog');
+        box.innerHTML = `<figure><img src="${esc(im.dataset.zoom)}" alt="" referrerpolicy="no-referrer"><figcaption>${esc(im.dataset.cap || '')}</figcaption></figure>`;
+        const close = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+        const onKey = (e) => { if (e.key === 'Escape') close(); };
+        box.addEventListener('click', close); document.addEventListener('keydown', onKey);
+        document.body.appendChild(box);
+      });
+    });
+    loadInventory();
+  }
+  async function loadInventory() {
+    if (invAt && Date.now() - invAt < 120000 && invData !== 'error') return; // 2分に1回まで
+    invAt = Date.now();
+    const who = ME; let d;
+    try { d = await Store.portalInventory(); } catch (e) { d = 'error'; }
+    if (ME !== who || !ME) return;
+    invData = d || 'error';
+    if (curPage() === 'inventory') route();
   }
 
   let accessRows = null; // 管理者の「使った記録」画面で読んだもの
@@ -1540,13 +1667,36 @@
   }
 
   // ---------- ルーター ----------
+  // 経営・メンバーはホームと在庫だけ（名鑑の画面には入れない。データも RLS で読めない）
+  const OPEN_PAGES = ['portal', 'inventory'];
+  function curHash() {
+    const h = location.hash.replace(/^#\/?/, '') || 'portal';
+    return (ME && ME.role !== 'admin' && !OPEN_PAGES.includes(h.split('/')[0])) ? 'portal' : h;
+  }
+  const curPage = () => curHash().split('/')[0];
+  const PAGE_TITLE = { portal: 'ホーム', home: '名鑑のまとめ', staff: 'スタッフ', edit: 'カルテの編集', interview: '面談', leaves: '休暇申請', reports: '自己申告',
+    devices: '会社の端末', birthdays: '誕生日', access: '使った記録', feedback: '要望ボックス', settings: 'データと設定', inventory: '在庫' };
+  // スマホ: メニュー（左の帯）を引き出しとして開け閉めする
+  function setDrawer(open) {
+    document.body.classList.toggle('drawer-open', open);
+    $('#scrim').hidden = !open;
+    $('#menuBtn').setAttribute('aria-expanded', String(open));
+  }
+  $('#menuBtn').addEventListener('click', () => setDrawer(!document.body.classList.contains('drawer-open')));
+  $('#tabMenu').addEventListener('click', () => setDrawer(true));
+  $('#scrim').addEventListener('click', () => setDrawer(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) setDrawer(false); });
   function route() {
-    // 経営・メンバーは入口だけ（名鑑の画面には入れない。データも RLS で読めない）
-    const h = (ME && ME.role !== 'admin') ? 'portal' : (location.hash.replace(/^#\/?/, '') || 'portal');
+    const h = curHash();
     const [page, id] = h.split('/');
     if (page !== 'edit') draft = null;
+    setDrawer(false);
     const view = $('#view');
-    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'edit' || page === 'interview' ? 'staff' : page)));
+    const navKey = page === 'edit' || page === 'interview' ? 'staff' : page;
+    document.querySelectorAll('#nav a').forEach((a) => { const on = a.dataset.nav === navKey; a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    const tabKey = ['staff', 'home', 'birthdays', 'devices'].includes(navKey) ? 'staff' : ['leaves', 'reports'].includes(navKey) ? 'leaves' : navKey;
+    document.querySelectorAll('#tabbar [data-tab]').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabKey));
+    $('#topbarTitle').textContent = PAGE_TITLE[page] || '';
     if (page === 'staff' && id) { view.innerHTML = viewProfile(id); bindProfile(id); }
     else if (page === 'staff') { view.innerHTML = viewStaff(); bindStaff(); }
     else if (page === 'edit') { view.innerHTML = viewEdit(id || 'new'); bindEdit(id || 'new'); }
@@ -1558,6 +1708,8 @@
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }
     else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); }
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
+    else if (page === 'feedback') { FeedbackBox.render(view, () => curPage() === 'feedback'); } // 要望ボックス（管理者だけ・2026-12-09）
+    else if (page === 'inventory') { view.innerHTML = viewInventory(); bindInventory(); }
     else { view.innerHTML = viewHome(); }
     if (route._last !== h) { window.scrollTo(0, 0); route._last = h; }
   }
@@ -1575,6 +1727,7 @@
     if (event) logAccess(event); // 'login'＝ID とパスワードで入った／'open'＝ログインしたまま開いた
     $('#login').hidden = true;
     if (me.role === 'staff') {
+      FeedbackChat.unmount(); // 現場スタッフの画面には侍を出さない
       $('#app').hidden = true; $('#staffApp').hidden = false;
       await StaffScreen.render(me, $('#staffApp'), signOut);
       return;
@@ -1582,13 +1735,18 @@
     $('#staffApp').hidden = true;
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
-    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0;
+    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0;
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
+    FeedbackChat.mount(me); // 右下の侍（日本側の admin / exec / member だけ。中で役割を確かめる）
+    if (!portalOnly) FeedbackBox.refreshBadge().then(() => { updateAlertBadges(); if (curPage() === 'portal') route(); });
+    loadPortalToday(); // どの画面から入っても、メニューの赤い印を出すために読む
   }
   async function signOut() {
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; document.body.classList.remove('portal-only');
+    FeedbackChat.unmount(); FeedbackBox.reset(); setDrawer(false);
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; document.body.classList.remove('portal-only');
+    ['alertBadge', 'invBadge', 'tbAlert', 'tbInv', 'tbLeave'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';
     $('#app').hidden = true; $('#staffApp').hidden = true; showLogin();

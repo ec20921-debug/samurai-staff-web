@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+Khmer:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261209c">
+<link rel="stylesheet" href="styles.css?v=20261212b">
 </head>
 <body>
 
@@ -32,6 +32,7 @@
     <p class="login-note" id="loginHelp"></p>
     <div id="loginDemo" class="login-demo" hidden>
       <button class="btn btn-block btn-dark" data-demo="admin">日本メンバーとして試す（デモ）</button>
+      <button class="btn btn-block btn-dark" data-demo="member">メンバー（日本側）として試す（デモ）</button>
       <button class="btn btn-block btn-dark" data-demo="staff">現場スタッフとして試す（デモ）</button>
     </div>
     <p class="login-note" id="loginNote"></p>
@@ -58,16 +59,31 @@
         <option value="language" disabled>Samurai Language（準備中）</option>
       </select>
     </div>
-    <nav class="nav" id="nav">
-      <a href="#/portal" data-nav="portal"><span class="ico">🧭</span>入口</a>
-      <a href="#/home" data-nav="home"><span class="ico">◆</span>名鑑ホーム</a>
-      <a href="#/staff" data-nav="staff"><span class="ico">◉</span>スタッフ一覧</a>
-      <a href="#/leaves" data-nav="leaves"><span class="ico">✉</span>休暇申請<span id="leaveBadge" class="nav-badge" hidden></span></a>
-      <a href="#/reports" data-nav="reports"><span class="ico">✎</span>自己申告<span id="srBadge" class="nav-badge" hidden></span></a>
-      <a href="#/devices" data-nav="devices"><span class="ico">📱</span>会社の端末</a>
-      <a href="#/birthdays" data-nav="birthdays"><span class="ico">✦</span>誕生日カレンダー</a>
-      <a href="#/access" data-nav="access"><span class="ico">⏱</span>使った記録</a>
-      <a href="#/settings" data-nav="settings"><span class="ico">⚙</span>データと設定</a>
+    <!-- メニュー（2026-12-09 作り直し）: 11個を同じ重さで並べていたのを、ホーム＋4つのまとまりに分けた -->
+    <nav class="nav" id="nav" aria-label="メニュー">
+      <a href="#/portal" data-nav="portal" class="nav-home"><span class="ico">⌂</span>ホーム<span id="alertBadge" class="nav-badge" hidden></span></a>
+      <div class="nav-group" data-group="staff">
+        <p class="nav-label">スタッフ</p>
+        <a href="#/staff" data-nav="staff"><span class="ico">◉</span>スタッフ一覧</a>
+        <a href="#/home" data-nav="home"><span class="ico">◆</span>名鑑のまとめ</a>
+        <a href="#/birthdays" data-nav="birthdays"><span class="ico">✦</span>誕生日</a>
+        <a href="#/devices" data-nav="devices"><span class="ico">▢</span>会社の端末</a>
+      </div>
+      <div class="nav-group" data-group="requests">
+        <p class="nav-label">申請・記録</p>
+        <a href="#/leaves" data-nav="leaves"><span class="ico">✉</span>休暇申請<span id="leaveBadge" class="nav-badge" hidden></span></a>
+        <a href="#/reports" data-nav="reports"><span class="ico">✎</span>自己申告<span id="srBadge" class="nav-badge" hidden></span></a>
+        <a href="#/access" data-nav="access"><span class="ico">⏱</span>使った記録</a>
+      </div>
+      <div class="nav-group" data-group="field">
+        <p class="nav-label">現場</p>
+        <a href="#/inventory" data-nav="inventory"><span class="ico">▤</span>在庫<span id="invBadge" class="nav-badge" hidden></span></a>
+      </div>
+      <div class="nav-group" data-group="ops">
+        <p class="nav-label">運営</p>
+        <a href="#/feedback" data-nav="feedback"><span class="ico">✉︎</span>要望ボックス<span id="fbBadge" class="nav-badge" hidden></span></a>
+        <a href="#/settings" data-nav="settings"><span class="ico">⚙</span>データと設定</a>
+      </div>
     </nav>
     <div class="side-foot">
       <span class="whoami" id="whoami"></span>
@@ -75,20 +91,37 @@
     </div>
   </aside>
 
+  <!-- スマホ・タブレット: 上のバー（メニューを開く）・下のタブ・メニューの裏の幕 -->
+  <header class="topbar">
+    <button class="topbar-menu" id="menuBtn" aria-label="メニューを開く" aria-controls="nav" aria-expanded="false"><span></span><span></span><span></span></button>
+    <a href="#/portal" class="topbar-brand"><img src="assets/logo-mark.jpg" alt="" class="topbar-mark"><span>スタッフ名鑑</span></a>
+    <span class="topbar-title" id="topbarTitle"></span>
+  </header>
+  <div class="scrim" id="scrim" hidden></div>
+
   <main class="main">
     <div id="view"></div>
   </main>
+
+  <nav class="tabbar" id="tabbar" aria-label="よく使う画面">
+    <a href="#/portal" data-tab="portal"><span class="tb-ico">⌂</span><span>ホーム</span><i class="tb-dot" id="tbAlert" hidden></i></a>
+    <a href="#/staff" data-tab="staff" class="tb-admin"><span class="tb-ico">◉</span><span>スタッフ</span></a>
+    <a href="#/leaves" data-tab="leaves" class="tb-admin"><span class="tb-ico">✉</span><span>申請</span><i class="tb-dot" id="tbLeave" hidden></i></a>
+    <a href="#/inventory" data-tab="inventory"><span class="tb-ico">▤</span><span>在庫</span><i class="tb-dot" id="tbInv" hidden></i></a>
+    <button type="button" data-tab="menu" id="tabMenu" class="tb-admin"><span class="tb-ico">☰</span><span>メニュー</span></button>
+  </nav>
 </div>
 
 <div id="toast" class="toast" hidden></div>
 
 <!-- 改ざん防止: 中身が1バイトでも違えば読み込まない（integrity） -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script src="config.js?v=20261209c"></script>
-<script src="sample-data.js?v=20261209c"></script>
-<script src="store.js?v=20261209c"></script>
-<script src="staff.js?v=20261209c"></script>
-<script src="interview.js?v=20261209c"></script>
-<script src="app.js?v=20261209c"></script>
+<script src="config.js?v=20261212b"></script>
+<script src="sample-data.js?v=20261212b"></script>
+<script src="store.js?v=20261212b"></script>
+<script src="staff.js?v=20261212b"></script>
+<script src="interview.js?v=20261212b"></script>
+<script src="feedback.js?v=20261212b"></script>
+<script src="app.js?v=20261212b"></script>
 </body>
 </html>

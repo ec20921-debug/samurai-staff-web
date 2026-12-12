@@ -13,7 +13,7 @@
   const sb = cloud ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey) : null;
   const EMAIL_DOMAIN = cfg.emailDomain || 'staff.samurai-motors.invalid';
 
-  const LS = { staff: 'smStaff.v1', leave: 'smStaff.leave.v1', me: 'smStaff.demoMe' };
+  const LS = { staff: 'smStaff.v1', leave: 'smStaff.leave.v1', me: 'smStaff.demoMe', feedback: 'smStaff.feedback.v1' };
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
   const ssGet = (k) => { try { return JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { return null; } };
@@ -27,6 +27,36 @@
   // デモ用: 現場スタッフとして入ったときの「自分」
   const DEMO_STAFF_ME = { role: 'staff', displayName: 'Vanna（デモ）', staffId: 's2', loginId: 'demo-staff' };
   const DEMO_ADMIN_ME = { role: 'admin', displayName: '日本メンバー（デモ）', staffId: null, loginId: 'demo-admin' };
+  // デモ用: 経営・メンバーとして入ったとき（侍のチャットを試すため・2026-12-09）
+  const DEMO_ROLE_ME = {
+    exec: { role: 'exec', displayName: '経営（デモ）', staffId: null, loginId: 'demo-exec' },
+    member: { role: 'member', displayName: 'メンバー（デモ）', staffId: null, loginId: 'demo-member' },
+  };
+  const demoMe = (r) => r === 'staff' ? DEMO_STAFF_ME : (DEMO_ROLE_ME[r] || DEMO_ADMIN_ME);
+
+  // デモ用: 入口の「今日」と「対応が必要」、在庫（2026-12-09・人も会社も数字も架空）
+  const DEMO_INVENTORY = { ok: true, at: '12/9 14:00', lastCounted: '2026-12-05', countedThisWeek: true, items: [
+    { id: 'D-01', name: 'マイクロファイバークロス', count: 3, unit: '枚', line: 10, low: true, counted: '2026-12-05' },
+    { id: 'D-02', name: 'ボディシャンプー', count: 1, unit: '本', line: 2, low: true, counted: '2026-12-05' },
+    { id: 'D-03', name: 'ガラスクリーナー', count: 6, unit: '本', line: 2, low: false, counted: '2026-12-05' },
+    { id: 'D-04', name: 'タイヤワックス', count: 4, unit: '本', line: 2, low: false, counted: '2026-12-05' },
+    { id: 'D-05', name: '純水カートリッジ', count: 2, unit: '個', line: 1, low: false, counted: '2026-12-05' },
+    { id: 'D-06', name: 'スポンジ', count: null, unit: '個', line: 5, low: false, counted: '' },
+  ] };
+  function demoToday(me) {
+    const money = me.role === 'admin' || me.role === 'exec';
+    const alerts = [];
+    if (money) alerts.push({ key: 'payment', icon: '💵', title: '入金待ち', tone: 'alert', summary: '5台・85$',
+      lines: ['サンプル自動車　4台・70$（12/3〜12/8）', '個人のお客様（Bot 予約）　1台・15$（12/7）'] });
+    alerts.push({ key: 'inventory', icon: '📦', title: '在庫', tone: 'alert', summary: '少ない 2品目', href: '#/inventory',
+      lines: ['マイクロファイバークロス　3枚（ライン 10）', 'ボディシャンプー　1本（ライン 2）'] });
+    const cards = [];
+    if (money) cards.push({ icon: '💰', title: '売上', lines: ['合計: $65.00', 'ジョブ: 4件（完了 3 / キャンセル 0）'] });
+    cards.push({ icon: '🕘', title: '出勤', lines: ['Vanna　7:02〜', 'Sokha　7:55〜'] });
+    cards.push({ icon: '🧹', title: 'そうじ', lines: ['（Vanna）10/10 か所・38分'] });
+    cards.push({ icon: '📚', title: '日本語', lines: ['（Vanna）', 'きのう：22分・48問'] });
+    return { ok: true, date: '2026-12-09', at: '14:00', cards, alerts };
+  }
 
   // デモ用: 入口のタイル（行き先は名鑑の中の画面だけ）
   const DEMO_PORTAL = [
@@ -61,8 +91,8 @@
     },
     async signIn(loginId, password) {
       const id = String(loginId || '').trim().toLowerCase();
-      if (!cloud) { // デモ: ID が staff ならスタッフ画面、それ以外は管理者画面
-        const me = id === 'staff' ? DEMO_STAFF_ME : DEMO_ADMIN_ME;
+      if (!cloud) { // デモ: ID が staff ならスタッフ画面、exec / member ならその役割、それ以外は管理者画面
+        const me = demoMe(id);
         ssSet(LS.me, me); return me;
       }
       // 「suzuki」のような ID でも、メールアドレスそのものでも入れる
@@ -71,7 +101,7 @@
       if (error) { const e = new Error('IDかパスワードが違います'); e.code = 'BAD_LOGIN'; throw e; }
       return Store._loadMe();
     },
-    async demoSignIn(role) { if (cloud) fail('本番ではデモで入れません'); const me = role === 'staff' ? DEMO_STAFF_ME : DEMO_ADMIN_ME; ssSet(LS.me, me); return me; },
+    async demoSignIn(role) { if (cloud) fail('本番ではデモで入れません'); const me = demoMe(role); ssSet(LS.me, me); return me; },
     async signOut() { if (cloud) await sb.auth.signOut(); ssSet(LS.me, null); },
 
     // ---------- スタッフ（名鑑）: 管理者だけ ----------
@@ -198,13 +228,28 @@
     // v7-operations（GAS）に、ログイン中の通行証を付けて聞く。GAS 側が Supabase に役割を確かめ、役割に合う分だけ返す。
     // 通行証は1時間で切れる。送る先は自社の窓口（config.js の opsUrl）だけ
     async portalToday() {
-      if (!cloud || !cfg.opsUrl) return null;
+      if (!cloud) return demoToday(ssGet(LS.me) || {}); // デモ: 架空の数字（画面の形を確かめる用）
+      if (!cfg.opsUrl) return null;
       const { data } = await sb.auth.getSession();
       if (!data || !data.session) return null;
       const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: 'portal_today', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
       const j = await res.json();
       if (!j || !j.ok || !Array.isArray(j.cards)) fail((j && j.error) || '読めませんでした');
+      return j;
+    },
+
+    // ---------- 在庫（洗車用品）2026-12-09 ----------
+    // v7-operations の窓口が役割を確かめ、日本側の全員（全部・経営・メンバー）に返す。読むだけ（数えるのは現場アプリの棚卸し）
+    async portalInventory() {
+      if (!cloud) return DEMO_INVENTORY;
+      if (!cfg.opsUrl) return null;
+      const { data } = await sb.auth.getSession();
+      if (!data || !data.session) return null;
+      const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'portal_inventory', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
+      const j = await res.json();
+      if (!j || !j.ok || !Array.isArray(j.items)) fail((j && j.error) || '読めませんでした');
       return j;
     },
 
@@ -243,6 +288,57 @@
       const j = await res.json();
       if (!j || !j.ok || !j.people) return null; // 見られない役割・まだ窓口が無いときは、何も出さない
       return j;
+    },
+
+    // ---------- 要望（侍のチャット）2026-12-09・supabase/feedback.sql ----------
+    // だれ・いつ・役割はデータベース側で入れる。画面から送るのは page / body / why / need だけ
+    async createFeedback(fb) {
+      const row = { page: String(fb.page || '').slice(0, 200), body: String(fb.body || '').trim().slice(0, 2000),
+        why: String(fb.why || '').trim().slice(0, 1000), need: fb.need === 'must' ? 'must' : 'nice' };
+      if (!row.body) fail('本文が空です');
+      if (!cloud) {
+        const me = ssGet(LS.me) || {};
+        const all = lsGet(LS.feedback, []);
+        all.push({ ...row, id: Date.now(), login_id: me.loginId, display_name: me.displayName, role: me.role,
+          status: 'new', admin_note: '', created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+        if (!lsSet(LS.feedback, all)) fail('保存できませんでした'); return;
+      }
+      const { error } = await sb.from('feedback').insert(row);
+      if (error) fail(/wait a moment/.test(error.message || '') ? '少し待ってから、もう一度送ってください' : error);
+    },
+    // 自分が送った分（状態まで。管理者メモは返さない）
+    async listMyFeedback() {
+      if (!cloud) {
+        const me = ssGet(LS.me) || {};
+        return lsGet(LS.feedback, []).filter((r) => r.login_id === me.loginId)
+          .map(({ admin_note, ...r }) => r).sort((a, b) => b.created_at.localeCompare(a.created_at));
+      }
+      const { data: u } = await sb.auth.getUser();
+      if (!u || !u.user) fail('ログインが切れました');
+      const { data, error } = await sb.from('feedback').select('id, page, body, why, need, status, created_at, updated_at')
+        .eq('user_id', u.user.id).order('created_at', { ascending: false }).limit(100);
+      if (error) fail(error);
+      return data || [];
+    },
+    // 管理者: 全員分（管理者メモつき）。管理者でなければ空が返る
+    async listAllFeedback() {
+      if (!cloud) return lsGet(LS.feedback, []).slice().sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const { data, error } = await sb.rpc('feedback_admin_list', { lim: 500 });
+      if (error) fail(error);
+      return data || [];
+    },
+    async updateFeedback(id, patch) {
+      const p = {};
+      if (patch.status) p.status = patch.status;
+      if (patch.admin_note != null) p.admin_note = String(patch.admin_note).slice(0, 1000);
+      if (!cloud) {
+        const all = lsGet(LS.feedback, []); const r = all.find((x) => x.id === id);
+        if (r) Object.assign(r, p, { updated_at: new Date().toISOString() });
+        lsSet(LS.feedback, all); return;
+      }
+      const { data, error } = await sb.from('feedback').update(p).eq('id', id).select('id');
+      if (error) fail(error);
+      if (!data || !data.length) fail('更新できませんでした');
     },
 
     // ---------- 給与の照合結果（毎日 23 時に GAS が書く。管理者だけ読める） ----------
