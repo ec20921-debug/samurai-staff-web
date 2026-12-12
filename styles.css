@@ -611,6 +611,13 @@ a.alert-card:hover{transform:translateY(-1px);box-shadow:0 8px 24px rgba(29,26,1
 .alert-lines{margin:10px 0 0;padding:10px 0 0;list-style:none;border-top:1px dashed var(--line-2);font-size:13px;color:var(--ink-2);}
 .alert-lines li{padding:2px 0;overflow-wrap:anywhere;}
 .tone-alert .alert-lines{border-top-color:var(--danger-line);}
+/* ホームの在庫カード：写真つきの行（2026-12-12） */
+.alert-inv li{display:flex;align-items:center;gap:10px;padding:4px 0;}
+.ai-ph{flex:0 0 40px;width:40px;height:40px;border-radius:8px;background:#fff;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:18px;}
+.ai-ph img{width:100%;height:100%;object-fit:contain;}
+.ai-name{flex:1;min-width:0;overflow-wrap:anywhere;}
+.ai-num{flex:0 0 auto;font-weight:700;color:var(--danger-ink);text-align:right;}
+.ai-num small{display:block;font-weight:500;color:var(--ink-3);font-size:11px;}
 .all-clear{padding:14px 18px;border-radius:var(--r);background:var(--ok-soft);color:var(--ok);font-weight:700;border:1px solid var(--ok-line);}
 .calm-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
 .calm-chip{font-size:12.5px;color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line);border-radius:20px;padding:3px 12px;}

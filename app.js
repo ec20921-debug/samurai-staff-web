@@ -1402,6 +1402,18 @@
     const remote = (portalToday && portalToday !== 'none' && Array.isArray(portalToday.alerts)) ? portalToday.alerts : [];
     return remote.concat(localAlerts()).slice().sort((a, b) => (TONE_RANK[a.tone] ?? 1) - (TONE_RANK[b.tone] ?? 1));
   }
+  // ホームの在庫カード：少ない品目を写真つきで（2026-12-12 Daisuke「トップの少ない品目は文字だけ。写真を入れてほしい」）
+  // 在庫の画面と同じ portal_inventory を使う。まだ読めていない時・読めない時は、今までどおり文字の行を出す
+  function invLowHtml() {
+    if (!invData || invData === 'error' || !Array.isArray(invData.items)) return '';
+    const low = invData.items.filter((x) => x.low);
+    if (!low.length) return '';
+    return `<ul class="alert-lines alert-inv">${low.slice(0, 8).map((x) => `<li>
+        <span class="ai-ph">${/^https:\/\//.test(String(x.photo || '')) ? `<img src="${esc(x.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '📦'}</span>
+        <span class="ai-name">${esc(x.name)}</span>
+        <span class="ai-num">${x.count === null ? '未計数' : `${esc(String(x.count))}${esc(x.unit)}`}<small>／ライン ${esc(String(x.line))}</small></span>
+      </li>`).join('')}</ul>`;
+  }
   function viewAlerts() {
     if (portalToday === null) return '<h2 class="sec-head">対応が必要</h2><div class="skeleton-row"><i></i><i></i></div>';
     const list = allAlerts();
@@ -1411,7 +1423,7 @@
       return `<${tag} class="alert-card tone-${esc(a.tone || 'warn')}"${a.href ? ` href="${esc(safeUrl(a.href))}"` : ''}>
         <div class="alert-top"><span class="alert-ico">${esc(a.icon || '')}</span><span class="alert-title">${esc(a.title || '')}</span>${a.href ? '<span class="alert-go">›</span>' : ''}</div>
         <div class="alert-sum">${esc(a.summary || '')}</div>
-        ${(a.lines || []).length ? `<ul class="alert-lines">${a.lines.slice(0, 8).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+        ${a.key === 'inventory' && invLowHtml() ? invLowHtml() : ((a.lines || []).length ? `<ul class="alert-lines">${a.lines.slice(0, 8).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '')}
       </${tag}>`;
     };
     return `<h2 class="sec-head">対応が必要${hot.length ? `<span class="sec-count">${hot.length}</span>` : ''}</h2>
@@ -1640,7 +1652,7 @@
     try { d = await Store.portalInventory(); } catch (e) { d = 'error'; }
     if (ME !== who || !ME) return;
     invData = d || 'error';
-    if (curPage() === 'inventory') route();
+    if (curPage() === 'inventory' || curPage() === 'portal') route();
   }
 
   let accessRows = null; // 管理者の「使った記録」画面で読んだもの
@@ -1706,7 +1718,7 @@
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }
-    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); }
+    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); if (invData === null) loadInventory(); }
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else if (page === 'feedback') { FeedbackBox.render(view, () => curPage() === 'feedback'); } // 要望ボックス（管理者だけ・2026-12-09）
     else if (page === 'inventory') { view.innerHTML = viewInventory(); bindInventory(); }
