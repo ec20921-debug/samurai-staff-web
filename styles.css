@@ -409,8 +409,8 @@ iframe.map{width:100%;height:220px;border:0;border-radius:10px;background:var(--
 .portal-tile.has-num .portal-txt b{font-size:12px;color:var(--ink-3);font-weight:600;}
 .portal-num{font-size:19px;font-weight:700;color:var(--ink);line-height:1.3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 /* 経営・メンバー: ホームと在庫だけ（名鑑のメニューは出さない）。2026-12-09 に在庫を足した */
-body.portal-only .nav a:not([data-nav="portal"]):not([data-nav="inventory"]),body.portal-only .biz,
-body.portal-only .nav-group:not([data-group="field"]),body.portal-only .tb-admin{display:none;}
+body.portal-only .nav a:not([data-nav="portal"]):not([data-nav="inventory"]):not([data-nav="partners"]),body.portal-only .biz,
+body.portal-only .nav-group:not([data-group="field"]):not([data-group="sales"]),body.portal-only .tb-admin{display:none;}
 
 /* ---------- 入口の「今日」2026-11-22 ---------- */
 .portal-today-wait{color:var(--ink-3);font-size:13px;margin:0 0 6px;}
@@ -715,3 +715,77 @@ a.alert-card:hover{transform:translateY(-1px);box-shadow:0 8px 24px rgba(29,26,1
 .inv-zoom img{max-width:100%;max-height:78vh;border-radius:14px;background:#fff;}
 .inv-zoom figcaption{color:#f5f2ea;margin-top:10px;font-weight:700;}
 @media (max-width:600px){.inv-ph{width:56px;height:56px;}}
+
+/* ---------- 訪問・提携先の一覧 2026-12-17 ---------- */
+.pt-chips{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:14px;}
+.pt-chip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);cursor:pointer;text-align:left;}
+.pt-chip span{font-size:12.5px;font-weight:700;color:var(--ink-2);}.pt-chip b{font-size:24px;line-height:1.2;}
+.pt-chip.is-partner b{color:#1e7a3a;}.pt-chip.is-onboarding b{color:#8a5a00;}.pt-chip.is-visited b{color:#1f4f9e;}.pt-chip.is-follow b{color:var(--warn);}
+.pt-chip.on{border-color:var(--sm-card);box-shadow:inset 0 0 0 1px var(--sm-card);}
+.pt-guide{padding:0 18px;margin-bottom:14px;font-size:14px;line-height:1.65;}
+.pt-guide summary{padding:13px 0;font-weight:700;cursor:pointer;}
+.pt-guide h3{margin:10px 0 6px;font-size:14px;}.pt-guide p,.pt-guide ul{margin:0 0 12px;}.pt-guide ul{padding-left:1.3em;}
+.pt-guide dl{margin:0;display:grid;gap:8px;}.pt-guide dl div{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;align-items:start;}.pt-guide dd{margin:0;}
+.pt-state.is-follow{background:#fdebd8;color:#8a4200;}
+.pt-tools{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;}
+.pt-tools input,.pt-tools select{border:1px solid var(--line-2);border-radius:10px;background:var(--surface);padding:9px 12px;font-size:16px;min-width:0;}
+.pt-tools input{flex:1 1 220px;}
+.pt-count{margin:0 2px 8px;color:var(--ink-3);font-size:13px;}
+.pt-row{display:grid;grid-template-columns:34px minmax(0,1fr) 150px;gap:12px;padding:12px 18px;border-top:1px solid var(--line);}
+.pt-row:first-child{border-top:0;}
+.pt-row.is-partner{background:#f0f8f2;}.pt-row.is-onboarding{background:#fff9e8;}
+.pt-no{color:var(--ink-3);font-size:13px;padding-top:2px;text-align:right;}
+.pt-main b{font-size:15px;overflow-wrap:anywhere;font-family:var(--font),var(--font-km);}
+.pt-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;}
+.pt-type,.pt-state,.pt-react{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap;}
+.pt-react{background:var(--muted-soft);color:var(--ink-2);}
+.pt-type{background:#eceff1;color:#455a64;}
+.pt-car{background:#e8f0fe;color:#1f4f9e;}.pt-fix{background:#e6f4ea;color:#1e6b35;}.pt-part{background:#f1e8fd;color:#6a2fa0;}.pt-tire{background:#fde8d7;color:#8a4200;}
+.pt-body{background:#fde4ec;color:#9c1f50;}.pt-food{background:#fff3c9;color:#6f5200;}.pt-home{background:#dff6f3;color:#0b5f57;}
+.pt-state.is-partner{background:#1e7a3a;color:#fff;}.pt-state.is-onboarding{background:#fbbc04;color:#3a2a00;}.pt-state.is-visited{background:#d2e3fc;color:#174a94;}
+.pt-memo,.pt-next{margin:6px 0 0;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere;}
+.pt-memo{cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+.pt-memo.open{display:block;}
+.pt-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:13px;}
+.pt-date{text-align:right;}.pt-date small{display:block;color:var(--ink-3);font-size:12px;}.pt-date small.is-long{color:var(--warn);font-weight:700;}
+.pt-jobs{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px;font-size:13px;line-height:1.55;}
+.pt-demo,.pt-paid{display:inline-block;border-radius:6px;padding:0 7px;font-size:12px;font-weight:700;background:#ffe3ec;color:#9c1f50;}.pt-paid{background:#e3e9f5;color:#1f3864;}
+.pt-chip.is-demo b{color:#9c1f50;}
+.pt-adv{margin:6px 0 0;font-size:13.5px;font-weight:700;color:var(--ink);overflow-wrap:anywhere;}
+.pt-advice{padding:16px 18px 10px;margin-bottom:14px;}
+.pt-advice h2{margin:0 0 4px;font-size:16px;}.pt-fact{margin:0 0 8px;font-size:13.5px;color:var(--ink-2);}
+.pt-advrow{display:grid;grid-template-columns:58px minmax(0,1fr);gap:10px;align-items:start;width:100%;padding:9px 10px;border:0;border-top:1px solid var(--line);background:none;text-align:left;cursor:pointer;color:inherit;}
+.pt-advrow>b{font-size:17px;text-align:right;}.pt-advrow strong{display:block;font-size:14px;}.pt-advrow small{display:block;font-size:13px;color:var(--ink-2);}
+.pt-advrow.on{background:#fff3c9;border-radius:10px;}
+@media (max-width:760px){
+  .pt-chips{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;}
+  .pt-chip{grid-column:span 2;padding:10px 12px;}
+  .pt-chip b{font-size:20px;}
+  .pt-tools input{flex-basis:100%;}.pt-tools select{flex:1 1 0;}
+  .pt-row{grid-template-columns:24px minmax(0,1fr) auto;gap:8px;padding:12px;}
+}
+/* 社外用の紙。画面では隠し、印刷の時はこの紙だけを出す */
+#ptPaper{display:none;}
+@media print{
+  body.pt-printing{background:#fff;}
+  body.pt-printing>*:not(#ptPaper){display:none !important;}
+  body.pt-printing>#ptPaper{display:block;color:#222;font-family:var(--font),var(--font-km);font-size:10pt;line-height:1.35;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  #ptPaper h1{margin:0;padding:10px 14px;background:#1f3864;color:#fff;font-size:18pt;}
+  #ptPaper .pp-sub{margin:0 0 12px;padding:7px 14px;background:#dbe5f1;color:#24406e;}
+  #ptPaper .pp-top{display:grid;grid-template-columns:34% 1fr;gap:16px;margin-bottom:14px;align-items:start;}
+  #ptPaper table{width:100%;border-collapse:collapse;}
+  #ptPaper th{background:#1f3864;color:#fff;text-align:left;padding:7px 8px;font-size:9.5pt;}
+  #ptPaper .pp-sum th,#ptPaper .pp-lh{background:#44546a;color:#fff;font-weight:700;font-size:9.5pt;}
+  #ptPaper .pp-lh{margin:0;padding:7px 10px;}
+  #ptPaper .pp-sum td{border:1px solid #d9d9d9;padding:5px 10px;text-align:center;}.pp-sum .pt-state{min-width:170px;}
+  #ptPaper .pp-total{background:#f2f2f2;font-weight:700;}
+  #ptPaper .pp-tags{display:flex;flex-wrap:wrap;gap:7px;margin:9px 0;}
+  #ptPaper .pp-note{margin:0;color:#333;font-size:9.5pt;line-height:1.5;}
+  #ptPaper .pp-tbl thead{display:table-header-group;}
+  #ptPaper .pp-tbl tr{break-inside:avoid;}
+  #ptPaper .pp-tbl td{border-bottom:1px solid #ddd;padding:5px 8px;}
+  #ptPaper .pp-tbl td:first-child{width:36px;text-align:center;color:#777;}
+  #ptPaper .pp-tbl td:nth-child(4) .pt-state{min-width:165px;text-align:center;}
+  #ptPaper .pp-tbl td:last-child{text-align:center;white-space:nowrap;}
+  #ptPaper .pp-tbl tr.is-partner td{background:#e6f4ea;}#ptPaper .pp-tbl tr.is-onboarding td{background:#fff7dd;}
+}

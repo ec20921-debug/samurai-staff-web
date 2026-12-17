@@ -35,6 +35,23 @@
   const demoMe = (r) => r === 'staff' ? DEMO_STAFF_ME : (DEMO_ROLE_ME[r] || DEMO_ADMIN_ME);
 
   // デモ用: 入口の「今日」と「対応が必要」、在庫（2026-12-09・人も会社も数字も架空）
+  // デモ: 訪問・提携先（架空の店名）
+  const DEMO_PARTNERS = { ok: true, date: '2026-12-17', at: '12/17 14:00', followDays: 30,
+    advice: { setup: 'その場でいっしょに、グループの登録まで終わらせる', boss: '決める人に会える日と時間を聞いて、その日に行く', wait: '連絡を待たずに、こちらから行く。試す車を1台と、日にちを決める', nonote: '決める人・困っていること・車の台数を聞いて、メモに残す' },
+    shops: [
+    ['Demo Auto One', ['中古車販売'], 'partner', '2026-10-06', 72, 'A', '紹介の話が進んでいる'],
+    ['Demo Residence', ['レジデンス'], 'partner', '', null, '', '', true],
+    ['Demo Garage', ['整備・修理', 'パーツ'], 'onboarding', '2026-10-16', 62, 'B', '社長を連れてきてよいと言われた'],
+    ['Demo Restaurant', ['飲食店'], 'onboarding', '2026-12-02', 15, 'A', ''],
+    ['ហាងសាកល្បង Demo', ['中古車販売'], 'visited', '2026-12-17', 0, 'C', '上司に相談してから返事をくれる'],
+    ['Demo Tire & Parts', ['タイヤ'], 'visited', '2026-09-09', 99, 'A', ''],
+    ['Demo Paint Shop', ['板金・塗装'], 'visited', '2026-08-20', 119, 'D', 'うちには職人がいる'],
+    ['Demo Parts Center', ['パーツ'], 'visited', '2026-07-28', 142, 'A', '必要になったら連絡すると言っていた']
+  ].map((r, i) => ({ id: 'D-' + i, name: r[0], types: r[1], state: r[2], lastVisit: r[3], days: r[4], visits: r[3] ? 1 : 0, reaction: r[5], memo: r[6], next: '', due: '',
+    lat: r[3] ? 11.58 + i / 1000 : null, lng: r[3] ? 104.9 : null, extHold: !!r[7],
+    demos: i === 2 ? [{ date: '2026-09-28', car: 'Demo Sedan', what: ['洗車', 'ガラスコーティング（3面＋ドアミラー）'] }] : i === 0 ? [{ date: '2026-12-09', car: 'Demo SUV', what: ['ヘッドライト磨き（SAMURAI MAGIC）'] }] : [],
+    paid: i === 0 ? { count: 12, last: '2026-12-15', what: [{ name: 'ボディ磨き', n: 10 }, { name: '洗車', n: 2 }] } : null,
+    advice: r[2] === 'partner' || r[5] === 'D' ? '' : r[2] === 'onboarding' ? 'setup' : !r[6] ? 'nonote' : /上司/.test(r[6]) ? 'boss' : 'wait', follow: r[2] !== 'partner' && r[5] !== 'D' && r[4] >= 30 })) };
   const DEMO_INVENTORY = { ok: true, at: '12/9 14:00', lastCounted: '2026-12-05', countedThisWeek: true, items: [
     { id: 'D-01', name: 'マイクロファイバークロス', count: 3, unit: '枚', line: 10, low: true, counted: '2026-12-05' },
     { id: 'D-02', name: 'ボディシャンプー', count: 1, unit: '本', line: 2, low: true, counted: '2026-12-05' },
@@ -250,6 +267,20 @@
         body: JSON.stringify({ action: 'portal_inventory', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
       const j = await res.json();
       if (!j || !j.ok || !Array.isArray(j.items)) fail((j && j.error) || '読めませんでした');
+      return j;
+    },
+
+    // ---------- 訪問・提携先の一覧 2026-12-17 ----------
+    // v7-operations の窓口（portal_partners）が役割を確かめ、全部・経営だけに返す。読むだけ（記録するのは SAMURAI SCOUT）
+    async portalPartners() {
+      if (!cloud) return clone(DEMO_PARTNERS);
+      if (!cfg.opsUrl) return null;
+      const { data } = await sb.auth.getSession();
+      if (!data || !data.session) return null;
+      const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'portal_partners', token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
+      const j = await res.json();
+      if (!j || !j.ok || !Array.isArray(j.shops)) fail((j && j.error) || '読めませんでした');
       return j;
     },
 

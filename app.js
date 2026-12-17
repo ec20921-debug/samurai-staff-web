@@ -1655,6 +1655,165 @@
     if (curPage() === 'inventory' || curPage() === 'portal') route();
   }
 
+  // ---------- 訪問・提携先の一覧 2026-12-17 Daisuke「最新の見やすいリストを生成できるように」 ----------
+  // 元は SAMURAI SCOUT の記録（店マスター・営業ログ・ヒアリングメモ・Bot連携）。開くたびに最新を読む。
+  // 「社外用の PDF」は見本（2026-12-16 の訪問・提携先一覧）と同じ形。メモ・反応・日にちは入れず、年月だけにする
+  let ptData = null, ptAt = 0, ptState = 'all', ptType = '', ptSort = 'state', ptQ = '', ptAdv = '';
+  const PT_STATE = { partner: ['提携中', 'Partner'], onboarding: ['提携準備中', 'Onboarding'], visited: ['訪問済み', 'Visited'] };
+  const PT_TYPE = [['中古車販売', 'Used cars', 'car'], ['整備・修理', 'Repair', 'fix'], ['パーツ', 'Parts', 'part'], ['タイヤ', 'Tires', 'tire'],
+    ['板金・塗装', 'Body & paint', 'body'], ['飲食店', 'Restaurant', 'food'], ['レジデンス', 'Residence', 'home']];
+  const PT_REACT = { A: 'デモ決定', B: '興味あり', C: '保留', D: '断り' };
+  const PT_RANK = { partner: 0, onboarding: 1, visited: 2 };
+  const ptTypeInfo = (t) => PT_TYPE.find((x) => x[0] === t) || [t, t === 'その他' ? 'Other' : '', 'etc'];
+  function ptTypeTag(types, en) {
+    const list = types.length ? types : ['その他'];
+    const e = list.map((t) => ptTypeInfo(t)[1]).filter(Boolean);
+    return `<span class="pt-type pt-${ptTypeInfo(list[0])[2]}">${esc(list.join('・'))}${en && e.length ? ` / ${esc(e.join(', '))}` : ''}</span>`;
+  }
+  const ptStateTag = (s, en) => `<span class="pt-state is-${s}">${PT_STATE[s][0]}${en ? ` / ${PT_STATE[s][1]}` : ''}</span>`;
+  function ptSorted(rows, how) {
+    const type = (s) => { const i = PT_TYPE.findIndex((x) => x[0] === s.types[0]); return i < 0 ? 99 : i; };
+    const name = (a, b) => a.name.localeCompare(b.name);
+    const recent = (a, b) => (b.lastVisit || '').localeCompare(a.lastVisit || '') || name(a, b);
+    const by = {
+      state: (a, b) => PT_RANK[a.state] - PT_RANK[b.state] || type(a) - type(b) || recent(a, b),
+      recent,
+      oldest: (a, b) => (a.lastVisit || '9999').localeCompare(b.lastVisit || '9999') || name(a, b),
+      name
+    };
+    return rows.slice().sort(by[how] || by.state);
+  }
+  const ptDemos = (s) => s.demos || [];
+  // 施工の中身。無料デモは1台ずつ、有料は件数のまとめ（元は現場アプリの作業記録）
+  function ptJobsHtml(s) {
+    const demos = ptDemos(s).map((d) => `<li><span class="pt-demo">無料デモ</span> ${esc(fmtDate(d.date))}${d.car ? `・${esc(d.car)}` : ''}<br>${esc((d.what || []).join('／') || '内容の記録なし')}</li>`).join('');
+    const p = s.paid;
+    const paid = p ? `<li><span class="pt-paid">有料</span> ${Number(p.count)}台（最後 ${esc(fmtDate(p.last))}）<br>${p.what.map((w) => `${esc(w.name)} ${Number(w.n)}台`).join('／')}</li>` : '';
+    return demos || paid ? `<ul class="pt-jobs">${demos}${paid}</ul>` : '';
+  }
+  function ptFiltered() {
+    const q = ptQ.trim().toLowerCase();
+    return ptSorted(ptData.shops.filter((s) => (ptState === 'all' || (ptState === 'follow' ? s.follow : ptState === 'demo' ? ptDemos(s).length > 0 : s.state === ptState)) &&
+      (!ptAdv || s.advice === ptAdv) && (!ptType || s.types.includes(ptType)) && (!q || (s.name + ' ' + s.memo).toLowerCase().includes(q))), ptSort);
+  }
+  function ptRowsHtml() {
+    const rows = ptFiltered();
+    if (!rows.length) return '<div class="card card-pad empty">あてはまる会社はありません。</div>';
+    return `<p class="pt-count">${rows.length}社</p><div class="card pt-list">${rows.map((s, i) => `
+      <div class="pt-row is-${s.state}">
+        <span class="pt-no">${i + 1}</span>
+        <div class="pt-main"><b>${esc(s.name)}</b><span class="pt-tags">${ptTypeTag(s.types)}${s.reaction && s.state !== 'partner' ? `<span class="pt-react">反応：${esc(PT_REACT[s.reaction] || s.reaction)}</span>` : ''}</span>
+          ${s.advice && ptData.advice && ptData.advice[s.advice] ? `<p class="pt-adv">💡 ${esc(ptData.advice[s.advice])}</p>` : ''}
+          ${ptJobsHtml(s)}
+          ${s.next ? `<p class="pt-next">➡️ ${esc(s.next)}${s.due ? `（${esc(fmtDate(s.due))}）` : ''}</p>` : ''}
+          ${s.memo ? `<p class="pt-memo" data-memo title="押すと全部読めます">${esc(s.memo)}</p>` : ''}</div>
+        <div class="pt-side">${ptStateTag(s.state)}
+          <span class="pt-date">${s.lastVisit ? `${esc(fmtDate(s.lastVisit))}<small class="${s.follow ? 'is-long' : ''}">${s.days > 0 ? `${s.days}日前` : '今日'}</small>` : '訪問の記録なし'}</span>
+          ${s.lat !== null && s.lng !== null ? `<a href="https://www.google.com/maps?q=${Number(s.lat)},${Number(s.lng)}" target="_blank" rel="noopener noreferrer">地図 ↗</a>` : ''}</div>
+      </div>`).join('')}</div>`;
+  }
+  // 見込み客の全体の様子と、次の一手ごとの数。押すとその会社だけに絞る
+  const PT_ADV = { setup: '提携の準備が途中', boss: '決める人の返事待ち', overflow: '自社に作業する人がいる', demo: '無料デモのあと', wait: '「連絡する」と言われたまま', nonote: '話の記録がない', other: '話の続きがある' };
+  function ptAdviceHtml() {
+    if (!ptData.advice) return '';
+    const leads = ptData.shops.filter((s) => s.advice);
+    if (!leads.length) return '';
+    const n = (f) => leads.filter(f).length;
+    const rows = Object.keys(PT_ADV).map((k) => [k, n((s) => s.advice === k)]).filter((x) => x[1] && ptData.advice[x[0]]);
+    return `<section class="card pt-advice"><h2>見込み客の次の一手</h2>
+      <p class="pt-fact">まだ提携していない会社を、次にやるとよいことで分けました。押すと、その会社だけが出ます。</p>
+      <p class="pt-fact">見込み ${leads.length}社のうち、訪問が1回だけ <b>${n((s) => s.visits <= 1)}社</b>・話の記録がない <b>${n((s) => !s.memo)}社</b>・${Number(ptData.followDays) || 30}日以上あいている <b>${n((s) => s.follow)}社</b></p>
+      ${rows.map(([k, c]) => `<button class="pt-advrow ${ptAdv === k ? 'on' : ''}" data-adv="${k}" aria-pressed="${ptAdv === k}"><b>${c}社</b><span><strong>${PT_ADV[k]}</strong><small>💡 ${esc(ptData.advice[k])}</small></span></button>`).join('')}</section>`;
+  }
+  // 使い方は、はじめは開いておく。閉じたら、次からは閉じたまま
+  function ptGuideOpen() { try { return localStorage.getItem('pt_guide_v1') !== 'closed'; } catch (e) { return true; } }
+  function viewPartners() {
+    const top = (act) => `<div class="page-head"><div><h1 class="page-title">訪問・提携先</h1>
+      <p class="page-sub">営業で訪問した会社と、提携した会社の一覧です。スタッフが営業アプリ（SAMURAI SCOUT）に記録すると、自動でここに出ます。</p></div>${act || ''}</div>`;
+    if (ptData === null) return top() + '<div class="skeleton-list"><i></i><i></i><i></i><i></i></div>';
+    if (ptData === 'error') return top() + '<div class="card card-pad empty">一覧を読めませんでした。通信を確かめて、もう一度開いてください。</div>';
+    const n = (f) => ptData.shops.filter(f).length;
+    const chip = (k, label, c) => `<button class="pt-chip is-${k} ${ptState === k ? 'on' : ''}" data-pts="${k}" aria-pressed="${ptState === k}"><span>${label}</span><b>${c}</b></button>`;
+    const held = ptData.shops.filter((s) => s.extHold);
+    return top('<div class="ph-actions"><button class="btn btn-gold" id="ptPrint">社外用の PDF・印刷</button></div>') + `
+      <details class="card pt-guide" id="ptGuide" ${ptGuideOpen() ? 'open' : ''}><summary>はじめての方へ（この画面の見かた）</summary>
+        <h3>会社の状態</h3>
+        <dl>
+          <div><dt>${ptStateTag('partner')}</dt><dd>提携が始まっている会社。お店との連絡用の Telegram グループがつながっていて、いつでも依頼を受けられます。</dd></div>
+          <div><dt>${ptStateTag('onboarding')}</dt><dd>提携の話は進んでいる会社。連絡用のグループの登録がまだなので、終わると「提携中」に変わります。</dd></div>
+          <div><dt>${ptStateTag('visited')}</dt><dd>訪問してサービスを紹介した会社。提携はまだ決まっていません。</dd></div>
+          <div><dt><span class="pt-state is-follow">もう一度訪問</span></dt><dd>提携中と「断り」をのぞいて、最後の訪問から${Number(ptData.followDays) || 30}日以上たった会社。毎週月曜の朝、この中から最大8社を Telegram の管理グループにお知らせします。</dd></div>
+        </dl>
+        <h3>お客さんの反応（訪問したスタッフが選びます）</h3>
+        <p>A デモ決定＝試しに1台作業する約束ができた ／ B 興味あり ／ C 保留＝返事待ち ／ D 断り</p>
+        <h3>施工の記録</h3>
+        <p><span class="pt-demo">無料デモ</span> お試しで無料で作業した車。日にち・車・やったこと（洗車・ガラスなど）が出ます。<br><span class="pt-paid">有料</span> お金をいただいた作業。台数と中身のまとめです。<br>現場アプリでお店を選んで記録した作業が、自動で出ます。お店を選んでいない作業は出ません。</p>
+        <h3>できること</h3>
+        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>「社外用の PDF・印刷」には、メモ・反応・施工の記録は入りません</li></ul>
+      </details>
+      <div class="pt-chips">${chip('all', 'すべて', ptData.shops.length)}${chip('partner', '提携中', n((s) => s.state === 'partner'))}${chip('onboarding', '提携準備中', n((s) => s.state === 'onboarding'))}${chip('visited', '訪問済み', n((s) => s.state === 'visited'))}${chip('follow', 'もう一度訪問', n((s) => s.follow))}${chip('demo', '無料デモ済み', n((s) => ptDemos(s).length > 0))}</div>
+      ${ptAdviceHtml()}
+      <div class="pt-tools">
+        <input id="ptQ" type="search" placeholder="会社名・メモでさがす" aria-label="会社名・メモでさがす" value="${esc(ptQ)}">
+        <select id="ptType" aria-label="業種"><option value="">業種：すべて</option>${PT_TYPE.filter((t) => ptData.shops.some((s) => s.types.includes(t[0]))).map((t) => `<option ${ptType === t[0] ? 'selected' : ''}>${esc(t[0])}</option>`).join('')}</select>
+        <select id="ptSort" aria-label="並べ替え">${[['state', '状態の順'], ['recent', '最近訪問した順'], ['oldest', '長く訪問していない順'], ['name', '名前の順']].map(([k, l]) => `<option value="${k}" ${ptSort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      </div>
+      <div id="ptRows">${ptRowsHtml()}</div>
+      <p class="inv-note">${esc(String(ptData.at || ''))}（プノンペン）時点。「もう一度訪問」は、提携中・断りをのぞいて、最後の訪問から${Number(ptData.followDays) || 30}日以上たった会社です。</p>
+      ${held.length ? `<p class="inv-note">社外用の PDF には、${esc(held.map((s) => s.name).join('・'))} を入れません（名前を出す前に、先方の承認が要るため）。</p>` : ''}`;
+  }
+  // 社外用の紙（A4 横）。画面には出さず、印刷のときだけ出す
+  function ptPrintHtml() {
+    const rows = ptSorted(ptData.shops.filter((s) => !s.extHold), 'state');
+    const n = (k) => rows.filter((s) => s.state === k).length;
+    const [y, m, d] = String(ptData.date).split('-').map(Number);
+    const en = `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}`;
+    const ym = (v) => v ? `${Number(v.slice(0, 4))}年${Number(v.slice(5, 7))}月` : '—';
+    return `<h1>SAMURAI MOTORS　プノンペンで訪問・提携した会社一覧</h1>
+      <p class="pp-sub">Companies SAMURAI MOTORS has visited and partnered with in Phnom Penh（${y}年${m}月${d}日時点 / as of ${en}）</p>
+      <div class="pp-top"><table class="pp-sum"><thead><tr><th>状態 / Status</th><th>社数 / Companies</th></tr></thead><tbody>
+        ${Object.keys(PT_STATE).map((k) => `<tr><td>${ptStateTag(k, true)}</td><td><b>${n(k)}</b></td></tr>`).join('')}<tr class="pp-total"><td>合計 / Total</td><td><b>${rows.length}</b></td></tr></tbody></table>
+        <div class="pp-legend"><p class="pp-lh">業種の色 / Type colors</p><p class="pp-tags">${PT_TYPE.filter((t) => rows.some((s) => s.types[0] === t[0])).map((t) => ptTypeTag([t[0]], true)).join('')}</p>
+          <p class="pp-note">提携中：連絡用のグループがつながり、依頼を受けられる相手。<br>提携準備中：提携の話は進んでいて、グループの登録がまだの相手。<br>訪問済み：訪問してサービスを紹介した相手（提携はまだ）。社名は各社の表記どおりです。<br>Partner = our shared contact group is set up and we can take requests. Onboarding = partnership in progress, group not set up yet. Visited = we have introduced our services; not a partner yet.</p></div></div>
+      <table class="pp-tbl"><thead><tr><th>No</th><th>会社名 / Company</th><th>業種 / Type</th><th>状態 / Status</th><th>最終訪問 / Last visit</th></tr></thead><tbody>
+        ${rows.map((s, i) => `<tr class="is-${s.state}"><td>${i + 1}</td><td>${esc(s.name)}</td><td>${ptTypeTag(s.types, true)}</td><td>${ptStateTag(s.state, true)}</td><td>${ym(s.lastVisit)}</td></tr>`).join('')}</tbody></table>`;
+  }
+  function ptPrint() {
+    const old = $('#ptPaper'); if (old) old.remove();
+    const paper = document.createElement('div'); paper.id = 'ptPaper'; paper.innerHTML = ptPrintHtml();
+    const page = document.createElement('style'); page.textContent = '@page{size:A4 landscape;margin:12mm 12mm 14mm;}';
+    paper.appendChild(page); document.body.appendChild(paper); document.body.classList.add('pt-printing');
+    const title = document.title; document.title = `SAMURAI MOTORS 訪問・提携先一覧（社外用）${ptData.date}`; // PDF の名前になる
+    // iPhone は印刷の画面を開いた直後に afterprint が来るので、紙は消さずに残す（次に作る時・画面を移った時に消す）
+    window.addEventListener('afterprint', () => { document.title = title; }, { once: true });
+    window.print();
+  }
+  function ptPaperClear() { document.body.classList.remove('pt-printing'); const p = $('#ptPaper'); if (p) p.remove(); }
+  function bindPartners() {
+    const redraw = () => { $('#ptRows').innerHTML = ptRowsHtml(); };
+    document.querySelectorAll('[data-pts]').forEach((b) => b.addEventListener('click', () => { ptState = b.dataset.pts; ptAdv = ''; if (ptState === 'follow') ptSort = 'oldest'; route(); }));
+    document.querySelectorAll('[data-adv]').forEach((b) => b.addEventListener('click', () => { ptAdv = ptAdv === b.dataset.adv ? '' : b.dataset.adv; if (ptAdv) { ptState = 'all'; ptSort = 'oldest'; } const y = window.scrollY; route(); window.scrollTo(0, y); }));
+    const on = (sel, ev, fn) => { const el = $(sel); if (el) el.addEventListener(ev, fn); };
+    on('#ptQ', 'input', (e) => { ptQ = e.target.value; redraw(); });
+    on('#ptType', 'change', (e) => { ptType = e.target.value; redraw(); });
+    on('#ptSort', 'change', (e) => { ptSort = e.target.value; redraw(); });
+    on('#ptPrint', 'click', ptPrint);
+    on('#ptGuide', 'toggle', (e) => { try { localStorage.setItem('pt_guide_v1', e.target.open ? 'open' : 'closed'); } catch (x) { /* 覚えられなくても使える */ } });
+    on('#ptRows', 'click', (e) => { const m = e.target.closest('[data-memo]'); if (m) m.classList.toggle('open'); });
+    loadPartners();
+  }
+  async function loadPartners() {
+    if (ptAt && Date.now() - ptAt < 120000 && ptData !== 'error') return; // 2分に1回まで
+    ptAt = Date.now();
+    const who = ME; let d;
+    try { d = await Store.portalPartners(); } catch (e) { d = null; }
+    if (ME !== who || !ME) return;
+    if (!d && ptData && ptData !== 'error') return; // 読み直しに失敗した時は、前の一覧を残す
+    ptData = d || 'error';
+    if (curPage() !== 'partners' || document.activeElement === $('#ptQ')) return; // 文字を打っている間は描き直さない
+    route();
+  }
+
   let accessRows = null; // 管理者の「使った記録」画面で読んだもの
   const fmtTZ = (iso, tz) => new Intl.DateTimeFormat('ja-JP', { timeZone: tz, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
   function viewAccess() {
@@ -1680,14 +1839,16 @@
 
   // ---------- ルーター ----------
   // 経営・メンバーはホームと在庫だけ（名鑑の画面には入れない。データも RLS で読めない）
+  // 訪問・提携先は、全部と経営だけ（窓口も同じ守り）
   const OPEN_PAGES = ['portal', 'inventory'];
+  const canOpen = (page) => OPEN_PAGES.includes(page) || (page === 'partners' && ME.role === 'exec');
   function curHash() {
     const h = location.hash.replace(/^#\/?/, '') || 'portal';
-    return (ME && ME.role !== 'admin' && !OPEN_PAGES.includes(h.split('/')[0])) ? 'portal' : h;
+    return (ME && ME.role !== 'admin' && !canOpen(h.split('/')[0])) ? 'portal' : h;
   }
   const curPage = () => curHash().split('/')[0];
   const PAGE_TITLE = { portal: 'ホーム', home: '名鑑のまとめ', staff: 'スタッフ', edit: 'カルテの編集', interview: '面談', leaves: '休暇申請', reports: '自己申告',
-    devices: '会社の端末', birthdays: '誕生日', access: '使った記録', feedback: '要望ボックス', settings: 'データと設定', inventory: '在庫' };
+    devices: '会社の端末', birthdays: '誕生日', access: '使った記録', feedback: '要望ボックス', settings: 'データと設定', inventory: '在庫', partners: '訪問・提携先' };
   // スマホ: メニュー（左の帯）を引き出しとして開け閉めする
   function setDrawer(open) {
     document.body.classList.toggle('drawer-open', open);
@@ -1703,6 +1864,7 @@
     const [page, id] = h.split('/');
     if (page !== 'edit') draft = null;
     setDrawer(false);
+    if (page !== 'partners') ptPaperClear();
     const view = $('#view');
     const navKey = page === 'edit' || page === 'interview' ? 'staff' : page;
     document.querySelectorAll('#nav a').forEach((a) => { const on = a.dataset.nav === navKey; a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -1722,6 +1884,7 @@
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else if (page === 'feedback') { FeedbackBox.render(view, () => curPage() === 'feedback'); } // 要望ボックス（管理者だけ・2026-12-09）
     else if (page === 'inventory') { view.innerHTML = viewInventory(); bindInventory(); }
+    else if (page === 'partners') { view.innerHTML = viewPartners(); bindPartners(); }
     else { view.innerHTML = viewHome(); }
     if (route._last !== h) { window.scrollTo(0, 0); route._last = h; }
   }
@@ -1747,7 +1910,8 @@
     $('#staffApp').hidden = true;
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
-    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0;
+    document.querySelectorAll('.nav-exec').forEach((a) => { a.hidden = me.role !== 'admin' && me.role !== 'exec'; });
+    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear();
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
@@ -1757,7 +1921,7 @@
   }
   async function signOut() {
     FeedbackChat.unmount(); FeedbackBox.reset(); setDrawer(false);
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; document.body.classList.remove('portal-only');
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); document.body.classList.remove('portal-only');
     ['alertBadge', 'invBadge', 'tbAlert', 'tbInv', 'tbLeave'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';
