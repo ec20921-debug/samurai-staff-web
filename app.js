@@ -1694,13 +1694,13 @@
   function ptFiltered() {
     const q = ptQ.trim().toLowerCase();
     return ptSorted(ptData.shops.filter((s) => (ptState === 'all' || (ptState === 'follow' ? s.follow : ptState === 'demo' ? ptDemos(s).length > 0 : s.state === ptState)) &&
-      (!ptAdv || s.advice === ptAdv) && (!ptType || s.types.includes(ptType)) && (!q || (s.name + ' ' + s.memo).toLowerCase().includes(q))), ptSort);
+      (!ptAdv || s.advice === ptAdv) && (!ptType || s.types.includes(ptType)) && (!q || (s.name + ' ' + s.memo + ' ' + pnFor(s).map((n) => n.body).join(' ')).toLowerCase().includes(q))), ptSort);
   }
   function ptRowsHtml() {
     const rows = ptFiltered();
     if (!rows.length) return '<div class="card card-pad empty">あてはまる会社はありません。</div>';
     return `<p class="pt-count">${rows.length}社</p><div class="card pt-list">${rows.map((s, i) => `
-      <div class="pt-row is-${s.state}">
+      <div class="pt-row is-${s.state}" data-shop="${esc(s.id)}">
         <span class="pt-no">${i + 1}</span>
         <div class="pt-main"><b>${esc(s.name)}</b><span class="pt-tags">${ptTypeTag(s.types)}${s.reaction && s.state !== 'partner' ? `<span class="pt-react">反応：${esc(PT_REACT[s.reaction] || s.reaction)}</span>` : ''}</span>
           ${s.advice && ptData.advice && ptData.advice[s.advice] ? `<p class="pt-adv">💡 ${esc(ptData.advice[s.advice])}</p>` : ''}
@@ -1709,7 +1709,8 @@
           ${s.memo ? `<p class="pt-memo" data-memo title="押すと全部読めます">${esc(s.memo)}</p>` : ''}</div>
         <div class="pt-side">${ptStateTag(s.state)}
           <span class="pt-date">${s.lastVisit ? `${esc(fmtDate(s.lastVisit))}<small class="${s.follow ? 'is-long' : ''}">${s.days > 0 ? `${s.days}日前` : '今日'}</small>` : '訪問の記録なし'}</span>
-          ${s.lat !== null && s.lng !== null ? `<a href="https://www.google.com/maps?q=${Number(s.lat)},${Number(s.lng)}" target="_blank" rel="noopener noreferrer">地図 ↗</a>` : ''}</div>
+          ${s.lat !== null && s.lng !== null ? `<button type="button" class="pt-link" data-onmap="${esc(s.id)}">上の地図で見る</button><a href="https://www.google.com/maps?q=${Number(s.lat)},${Number(s.lng)}" target="_blank" rel="noopener noreferrer">Google マップ ↗</a>` : ''}</div>
+        <div class="pn" data-pn="${esc(s.id)}"><div class="pn-list">${pnListHtml(s)}</div><div class="pn-form">${pnFormHtml(s)}</div></div>
       </div>`).join('')}</div>`;
   }
   // 見込み客の全体の様子と、次の一手ごとの数。押すとその会社だけに絞る
@@ -1748,8 +1749,10 @@
         <p>A デモ決定＝試しに1台作業する約束ができた ／ B 興味あり ／ C 保留＝返事待ち ／ D 断り</p>
         <h3>施工の記録</h3>
         <p><span class="pt-demo">無料デモ</span> お試しで無料で作業した車。日にち・車・やったこと（洗車・ガラスなど）が出ます。<br><span class="pt-paid">有料</span> お金をいただいた作業。台数と中身のまとめです。<br>現場アプリでお店を選んで記録した作業が、自動で出ます。お店を選んでいない作業は出ません。</p>
+        <h3>みんなのメモと地図</h3>
+        <ul><li>会社ごとの「メモを書く」で、話したことを残せます。種類は「メモ」「決まったこと」「やること」の3つ</li><li>書いたメモは、この画面を開いているほかの人にも、10秒ほどで自動で出ます。見えるのは管理者と経営だけです</li><li>地図のピンの番号は、一覧の番号と同じです。「3番の会社」と言えば、みんなが同じ会社を見られます</li></ul>
         <h3>できること</h3>
-        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>「社外用の PDF・印刷」には、メモ・反応・施工の記録は入りません</li></ul>
+        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>「社外用の PDF・印刷」には、メモ・反応・施工の記録・地図は入りません</li></ul>
       </details>
       <div class="pt-chips">${chip('all', 'すべて', ptData.shops.length)}${chip('partner', '提携中', n((s) => s.state === 'partner'))}${chip('onboarding', '提携準備中', n((s) => s.state === 'onboarding'))}${chip('visited', '訪問済み', n((s) => s.state === 'visited'))}${chip('follow', 'もう一度訪問', n((s) => s.follow))}${chip('demo', '無料デモ済み', n((s) => ptDemos(s).length > 0))}</div>
       ${ptAdviceHtml()}
@@ -1758,6 +1761,8 @@
         <select id="ptType" aria-label="業種"><option value="">業種：すべて</option>${PT_TYPE.filter((t) => ptData.shops.some((s) => s.types.includes(t[0]))).map((t) => `<option ${ptType === t[0] ? 'selected' : ''}>${esc(t[0])}</option>`).join('')}</select>
         <select id="ptSort" aria-label="並べ替え">${[['state', '状態の順'], ['recent', '最近訪問した順'], ['oldest', '長く訪問していない順'], ['name', '名前の順']].map(([k, l]) => `<option value="${k}" ${ptSort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
+      <div id="ptMapBox"></div>
+      <div id="pnAll">${pnAllHtml()}</div>
       <div id="ptRows">${ptRowsHtml()}</div>
       <p class="inv-note">${esc(String(ptData.at || ''))}（プノンペン）時点。「もう一度訪問」は、提携中・断りをのぞいて、最後の訪問から${Number(ptData.followDays) || 30}日以上たった会社です。</p>
       ${held.length ? `<p class="inv-note">社外用の PDF には、${esc(held.map((s) => s.name).join('・'))} を入れません（名前を出す前に、先方の承認が要るため）。</p>` : ''}`;
@@ -1790,7 +1795,7 @@
   }
   function ptPaperClear() { document.body.classList.remove('pt-printing'); const p = $('#ptPaper'); if (p) p.remove(); }
   function bindPartners() {
-    const redraw = () => { $('#ptRows').innerHTML = ptRowsHtml(); };
+    const redraw = () => { $('#ptRows').innerHTML = ptRowsHtml(); ptMapDraw(); };
     document.querySelectorAll('[data-pts]').forEach((b) => b.addEventListener('click', () => { ptState = b.dataset.pts; ptAdv = ''; if (ptState === 'follow') ptSort = 'oldest'; route(); }));
     document.querySelectorAll('[data-adv]').forEach((b) => b.addEventListener('click', () => { ptAdv = ptAdv === b.dataset.adv ? '' : b.dataset.adv; if (ptAdv) { ptState = 'all'; ptSort = 'oldest'; } const y = window.scrollY; route(); window.scrollTo(0, y); }));
     const on = (sel, ev, fn) => { const el = $(sel); if (el) el.addEventListener(ev, fn); };
@@ -1800,6 +1805,8 @@
     on('#ptPrint', 'click', ptPrint);
     on('#ptGuide', 'toggle', (e) => { try { localStorage.setItem('pt_guide_v1', e.target.open ? 'open' : 'closed'); } catch (x) { /* 覚えられなくても使える */ } });
     on('#ptRows', 'click', (e) => { const m = e.target.closest('[data-memo]'); if (m) m.classList.toggle('open'); });
+    bindPartnerNotes();
+    ptMapMount();
     loadPartners();
   }
   async function loadPartners() {
@@ -1810,8 +1817,200 @@
     if (ME !== who || !ME) return;
     if (!d && ptData && ptData !== 'error') return; // 読み直しに失敗した時は、前の一覧を残す
     ptData = d || 'error';
-    if (curPage() !== 'partners' || document.activeElement === $('#ptQ')) return; // 文字を打っている間は描き直さない
+    const a = document.activeElement;
+    if (curPage() !== 'partners' || (a && (a === $('#ptQ') || a.closest('.pn-form')))) return; // 文字を打っている間は描き直さない
     route();
+  }
+
+  // ---------- 訪問・提携先の「みんなのメモ」 2026-12-17 Daisuke「画面を見ながら話すので、この会社はこうだ、とメモを取れるように」 ----------
+  // 置き場所は Supabase の partner_notes（管理者・経営だけ）。開いている間は10秒ごとに、変わった分だけ読む
+  const PN_KIND = { note: ['📝', 'メモ'], decided: ['✅', '決まったこと'], todo: ['📌', 'やること'] };
+  let pnRows = new Map(), pnState = '', pnSince = '', pnBusy = false, pnAgain = false, pnTimer = 0, pnAllOpen = false;
+  const pnDraft = {}; // 会社ごとの書きかけ { open, kind, text }。描き直しても消さない
+  const pnLive = () => [...pnRows.values()].filter((n) => !n.hidden);
+  // 二重登録をまとめた時に残る番号が変わることがある → その番号の会社が一覧に無い時だけ、名前で結ぶ
+  function pnFor(s) {
+    if (!pnRows.size) return [];
+    const ids = new Set(ptData.shops.map((x) => x.id));
+    return pnLive().filter((n) => n.shop_id === s.id || (!ids.has(n.shop_id) && n.shop_name === s.name)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+  const pnShop = (n) => ptData.shops.find((s) => s.id === n.shop_id) || ptData.shops.find((s) => s.name === n.shop_name);
+  const pnYmd = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+  function pnItemHtml(n, shop) {
+    const k = PN_KIND[n.kind] || PN_KIND.note;
+    return `<li class="pn-item is-${n.kind} ${n.done ? 'is-done' : ''}">
+      ${shop ? `<button type="button" class="pt-link pn-go" data-pngo="${esc(shop.id)}">${esc(shop.name)}</button>` : ''}
+      <span class="pn-kind">${k[0]} ${k[1]}</span><p>${esc(n.body)}</p>
+      <small>${esc(n.display_name)}・${esc(fmtTZ(n.created_at, 'Asia/Tokyo'))}${n.done ? `・済み（${esc(n.done_by)}）` : ''}
+        ${n.kind === 'todo' ? `<button type="button" class="pt-link" data-pndone="${n.id}">${n.done ? 'まだに戻す' : '済みにする'}</button>` : ''}
+        ${n.mine || (ME && ME.role === 'admin') ? `<button type="button" class="pt-link" data-pnhide="${n.id}">取り消す</button>` : ''}</small></li>`;
+  }
+  function pnListHtml(s) { const list = pnFor(s); return list.length ? `<ul class="pn-items">${list.map((n) => pnItemHtml(n)).join('')}</ul>` : ''; }
+  function pnFormHtml(s) {
+    const d = pnDraft[s.id] || {};
+    if (!d.open) return '<button type="button" class="pn-open" data-pnopen>＋ メモを書く</button>';
+    const kind = d.kind || 'note';
+    return `<div class="pn-kinds" role="group" aria-label="メモの種類">${Object.keys(PN_KIND).map((k) => `<button type="button" data-pnkind="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${PN_KIND[k][0]} ${PN_KIND[k][1]}</button>`).join('')}</div>
+      <textarea rows="2" maxlength="1000" aria-label="${esc(s.name)}のメモ" placeholder="例：社長は午前中なら会える">${esc(d.text || '')}</textarea>
+      <div class="pn-act"><button type="button" class="btn btn-gold" data-pnsend>残す</button><button type="button" class="pt-link" data-pnclose>閉じる</button></div>`;
+  }
+  // 全部の会社のメモをまとめて見る所。終わっていない「やること」を先に、あとは新しい順
+  function pnAllHtml() {
+    if (pnState === 'error') return '<div class="card pn-all"><p class="pt-fact">みんなのメモを読めませんでした。通信を確かめてください。自動でもう一度読みます。</p></div>';
+    const all = pnLive().filter(pnShop), today = pnYmd(new Date().toISOString());
+    const open = all.filter((n) => n.kind === 'todo' && !n.done), td = all.filter((n) => pnYmd(n.created_at) === today);
+    const rest = all.filter((n) => !open.includes(n)).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50);
+    return `<details class="card pn-all" ${pnAllOpen ? 'open' : ''}><summary>みんなのメモ（今日 ${td.length}件・終わっていないやること ${open.length}件）</summary>
+      ${all.length ? `${td.length ? '<button type="button" class="btn" data-pncopy>今日のメモをコピー</button>' : ''}<ul class="pn-items">${open.concat(rest).map((n) => pnItemHtml(n, pnShop(n))).join('')}</ul>`
+        : '<p class="pt-fact">まだメモはありません。会社の「メモを書く」から書くと、ここにまとまります。</p>'}</details>`;
+  }
+  function pnCopyText() {
+    const today = pnYmd(new Date().toISOString()), by = new Map();
+    pnLive().filter((n) => pnShop(n) && pnYmd(n.created_at) === today).sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .forEach((n) => { const name = pnShop(n).name; by.set(name, (by.get(name) || []).concat(`${(PN_KIND[n.kind] || PN_KIND.note).join(' ')}：${n.body}${n.done ? '（済み）' : ''}`)); });
+    return `訪問・提携先のメモ（${today}）\n` + [...by].map(([name, l]) => `\n■ ${name}\n${l.join('\n')}`).join('\n');
+  }
+  // 書きかけの欄には触らず、メモの表示だけ入れ替える
+  function pnPaint() {
+    if (curPage() !== 'partners' || !ptData || ptData === 'error') return;
+    document.querySelectorAll('[data-pn]').forEach((el) => { const s = ptData.shops.find((x) => x.id === el.dataset.pn); if (s) el.querySelector('.pn-list').innerHTML = pnListHtml(s); });
+    const all = $('#pnAll'); if (all) all.innerHTML = pnAllHtml();
+  }
+  async function loadPartnerNotes() {
+    if (pnBusy) { pnAgain = true; return; } // 読んでいる途中に頼まれたら、終わってからもう一度読む
+    pnBusy = true;
+    const who = ME; let list = null;
+    try { list = await Store.listPartnerNotes(pnSince); } catch (e) { /* 下で扱う */ }
+    pnBusy = false;
+    if (pnAgain) { pnAgain = false; if (ME) setTimeout(loadPartnerNotes, 0); }
+    if (ME !== who || !ME) return;
+    const before = pnState; let changed = false;
+    if (!list) { if (!pnRows.size) pnState = 'error'; } else {
+      pnState = 'ok';
+      list.forEach((n) => { const o = pnRows.get(n.id); if (!o || o.updated_at !== n.updated_at) { pnRows.set(n.id, n); changed = true; } });
+      const max = Math.max(0, ...[...pnRows.values()].map((n) => Date.parse(n.updated_at)));
+      pnSince = max ? new Date(max - 30000).toISOString() : ''; // 同じ時に書かれた分を落とさないよう、少し重ねて読む
+    }
+    if (changed || before !== pnState) pnPaint();
+  }
+  function pnGo(id, write) { // その会社の行へ。しぼり込みで隠れていたら外す
+    const find = () => [...document.querySelectorAll('[data-shop]')].find((e) => e.dataset.shop === id);
+    if (write) pnDraft[id] = { ...(pnDraft[id] || {}), open: true };
+    if (!find()) { ptState = 'all'; ptAdv = ''; ptType = ''; ptQ = ''; route(); }
+    const row = find(); if (!row) return;
+    if (write) row.querySelector('.pn-form').innerHTML = pnFormHtml(ptData.shops.find((s) => s.id === id));
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('is-hit'); setTimeout(() => row.classList.remove('is-hit'), 2000);
+    if (write) row.querySelector('textarea').focus({ preventScroll: true });
+  }
+  async function pnSend(box, shop) {
+    const d = pnDraft[shop.id], btn = box.querySelector('[data-pnsend]');
+    if (!d || !String(d.text || '').trim() || btn.disabled) { box.querySelector('textarea').focus(); return; }
+    const sent = d.text, who = ME;
+    btn.disabled = true;
+    try { await Store.addPartnerNote({ shopId: shop.id, shopName: shop.name, kind: d.kind || 'note', body: sent }); } catch (e) { btn.disabled = false; toast('残せませんでした。文はそのままです。もう一度押してください'); return; }
+    if (ME !== who || !ME) return;
+    // 送っている間に続きを打っていたら、その続きは残す。欄は作り直さない（日本語の変換中でも途切れないように）
+    const now = pnDraft[shop.id] || {}, text = String(now.text || '');
+    const rest = text === sent ? '' : text.startsWith(sent) ? text.slice(sent.length).replace(/^\s+/, '') : text;
+    pnDraft[shop.id] = { ...now, text: rest };
+    btn.disabled = false;
+    const t = [...document.querySelectorAll('[data-pn]')].filter((e) => e.dataset.pn === shop.id).map((e) => e.querySelector('textarea'))[0];
+    if (t && t.value !== rest) t.value = rest;
+    const b2 = t && t.closest('.pn-form').querySelector('[data-pnsend]'); if (b2) b2.disabled = false;
+    toast('残しました'); loadPartnerNotes();
+  }
+  function bindPartnerNotes() {
+    const page = [$('#ptRows'), $('#pnAll')].filter(Boolean);
+    page.forEach((el) => el.addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const box = b.closest('[data-pn]'), shop = box && ptData.shops.find((s) => s.id === box.dataset.pn), d = b.dataset;
+      const form = (patch) => { pnDraft[shop.id] = { ...(pnDraft[shop.id] || {}), ...patch }; box.querySelector('.pn-form').innerHTML = pnFormHtml(shop); const t = box.querySelector('textarea'); if (t) t.focus({ preventScroll: true }); };
+      if ('pnopen' in d) return form({ open: true });
+      if ('pnclose' in d) return form({ open: false });
+      if (d.pnkind) return form({ kind: d.pnkind });
+      if ('pnsend' in d) return pnSend(box, shop);
+      if (d.pngo) return pnGo(d.pngo);
+      if (d.onmap) return ptMapShow(d.onmap);
+      if ('pncopy' in d) { try { await navigator.clipboard.writeText(pnCopyText()); toast('コピーしました'); } catch (x) { toast('コピーできませんでした'); } return; }
+      const id = Number(d.pndone || d.pnhide); if (!id) return;
+      if (d.pnhide && !confirm('このメモを取り消しますか？（みんなの画面から消えます）')) return;
+      b.disabled = true;
+      try { await Store.updatePartnerNote(id, d.pnhide ? { hidden: true } : { done: !pnRows.get(id).done }); } catch (x) { b.disabled = false; toast('変えられませんでした。もう一度押してください'); return; }
+      loadPartnerNotes();
+    }));
+    const rows = $('#ptRows');
+    if (rows) {
+      rows.addEventListener('input', (e) => { const box = e.target.closest('[data-pn]'); if (box) pnDraft[box.dataset.pn] = { ...(pnDraft[box.dataset.pn] || { open: true }), text: e.target.value }; });
+      rows.addEventListener('keydown', (e) => { const box = e.target.closest('[data-pn]'); if (box && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); pnSend(box, ptData.shops.find((s) => s.id === box.dataset.pn)); } });
+    }
+    const all = $('#pnAll'); if (all) all.addEventListener('toggle', (e) => { pnAllOpen = e.target.open; }, true);
+    if (!pnTimer) pnTimer = setInterval(() => { if (ME && curPage() === 'partners' && !document.hidden) loadPartnerNotes(); }, 10000);
+    loadPartnerNotes();
+  }
+
+  // ---------- 訪問・提携先の地図 2026-12-17 Daisuke「地図一覧の図も載せてほしい」 ----------
+  // 部品は SAMURAI SCOUT と同じ（Leaflet＋OpenStreetMap）。この画面を開いた時だけ読む。ピンの番号＝一覧の番号
+  let ptMapEl = null, ptMap = null, ptPins = null, ptMapKey = '', ptLeaflet = null;
+  function ptLoadLeaflet() {
+    if (window.L) return Promise.resolve();
+    if (!ptLeaflet) ptLeaflet = new Promise((ok, ng) => {
+      const add = (tag, attrs) => { const e = document.createElement(tag); Object.assign(e, attrs, { crossOrigin: '' }); document.head.appendChild(e); return e; };
+      add('link', { rel: 'stylesheet', href: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', integrity: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=' });
+      const s = add('script', { src: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', integrity: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=' });
+      s.onload = ok; s.onerror = () => { ptLeaflet = null; s.remove(); ng(new Error('leaflet')); };
+    });
+    return ptLeaflet;
+  }
+  async function ptMapMount() {
+    const box = $('#ptMapBox'); if (!box) return;
+    if (!ptMapEl) {
+      ptMapEl = document.createElement('section'); ptMapEl.className = 'card pt-map';
+      ptMapEl.innerHTML = '<h2>会社の地図</h2><p class="pt-fact" id="ptMapNote">地図を読み込み中…</p><div id="ptMapCanvas"></div>';
+    }
+    box.appendChild(ptMapEl); // 画面を描き直しても、同じ地図を使い回す（見ていた場所が戻らないように）
+    const who = ME;
+    try { await ptLoadLeaflet(); } catch (e) { const t = $('#ptMapNote'); if (t) t.textContent = '地図を読み込めませんでした。通信を確かめて、この画面を開き直してください。'; return; }
+    if (ME !== who || !ptMapEl || !ptMapEl.isConnected) return;
+    if (!ptMap) {
+      ptMap = L.map(ptMapEl.querySelector('#ptMapCanvas'), { minZoom: 6, maxZoom: 19, scrollWheelZoom: false }).setView([11.556374, 104.928207], 12);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 }).addTo(ptMap);
+      ptPins = L.layerGroup().addTo(ptMap);
+    }
+    ptMap.invalidateSize(); ptMapDraw();
+  }
+  function ptMapDraw() {
+    if (!ptMap || !ptData || ptData === 'error') return;
+    const rows = ptFiltered(), on = rows.map((s, i) => ({ s, no: i + 1 })).filter((x) => x.s.lat !== null && x.s.lng !== null);
+    const key = on.map((x) => x.no + x.s.id + x.s.state).join('|');
+    if (key === ptMapKey) return;
+    ptMapKey = key; ptPins.clearLayers();
+    on.forEach(({ s, no }) => {
+      const m = L.marker([s.lat, s.lng], { title: s.name, zIndexOffset: s.state === 'partner' ? 2000 : s.state === 'onboarding' ? 1000 : 0,
+        icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<span class="pt-pin is-${s.state}">${no}</span>` }) });
+      m.ptId = s.id;
+      m.bindPopup(() => {
+        const d = document.createElement('div'); d.className = 'pt-pop';
+        d.innerHTML = `<b>${no}. ${esc(s.name)}</b><p>${ptStateTag(s.state)} ${s.lastVisit ? `最後の訪問 ${esc(fmtDate(s.lastVisit))}` : ''}</p><p>みんなのメモ ${pnFor(s).length}件</p><div><button type="button" class="btn">一覧で見る</button><button type="button" class="btn btn-gold">メモを書く</button></div>`;
+        d.querySelectorAll('button').forEach((b, i) => b.addEventListener('click', () => pnGo(s.id, i === 1)));
+        return d;
+      });
+      ptPins.addLayer(m);
+    });
+    $('#ptMapNote').textContent = `${on.length}社。ピンの番号は下の一覧と同じです。${rows.length > on.length ? `位置の記録がない${rows.length - on.length}社は出ません。` : ''}`;
+    if (on.length) ptMap.fitBounds(on.map((x) => [x.s.lat, x.s.lng]), { padding: [24, 24], maxZoom: 15 });
+  }
+  function ptMapShow(id) {
+    if (!ptMap) { toast('地図を読み込めていません'); return; }
+    ptPins.eachLayer((m) => { if (m.ptId === id) { ptMapEl.scrollIntoView({ block: 'start' }); ptMap.setView(m.getLatLng(), 16, { animate: false }); m.openPopup(); } });
+  }
+  // ログイン・ログアウトの時に、前の人の分を残さない
+  function ptExtraClear() {
+    pnRows = new Map(); pnState = ''; pnSince = ''; pnAllOpen = false; Object.keys(pnDraft).forEach((k) => delete pnDraft[k]);
+    clearInterval(pnTimer); pnTimer = 0;
+    if (ptMap) ptMap.remove();
+    if (ptMapEl) ptMapEl.remove();
+    ptMap = null; ptMapEl = null; ptPins = null; ptMapKey = '';
   }
 
   let accessRows = null; // 管理者の「使った記録」画面で読んだもの
@@ -1911,7 +2110,7 @@
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
     document.querySelectorAll('.nav-exec').forEach((a) => { a.hidden = me.role !== 'admin' && me.role !== 'exec'; });
-    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear();
+    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear();
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
@@ -1921,7 +2120,7 @@
   }
   async function signOut() {
     FeedbackChat.unmount(); FeedbackBox.reset(); setDrawer(false);
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); document.body.classList.remove('portal-only');
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
     ['alertBadge', 'invBadge', 'tbAlert', 'tbInv', 'tbLeave'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';

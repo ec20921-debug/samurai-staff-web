@@ -13,7 +13,7 @@
   const sb = cloud ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey) : null;
   const EMAIL_DOMAIN = cfg.emailDomain || 'staff.samurai-motors.invalid';
 
-  const LS = { staff: 'smStaff.v1', leave: 'smStaff.leave.v1', me: 'smStaff.demoMe', feedback: 'smStaff.feedback.v1' };
+  const LS = { staff: 'smStaff.v1', leave: 'smStaff.leave.v1', me: 'smStaff.demoMe', feedback: 'smStaff.feedback.v1', partnerNotes: 'smStaff.partnerNotes.v1' };
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
   const ssGet = (k) => { try { return JSON.parse(sessionStorage.getItem(k) || 'null'); } catch (e) { return null; } };
@@ -282,6 +282,44 @@
       const j = await res.json();
       if (!j || !j.ok || !Array.isArray(j.shops)) fail((j && j.error) || '読めませんでした');
       return j;
+    },
+
+    // ---------- 訪問・提携先の「みんなのメモ」2026-12-17・supabase/partner_notes.sql ----------
+    // だれ・いつはデータベース側で入れる。since を渡すと、それより後に変わった分だけ読む
+    async listPartnerNotes(since) {
+      if (!cloud) { const me = ssGet(LS.me) || {}; return lsGet(LS.partnerNotes, []).map((r) => ({ ...r, mine: r.login_id === me.loginId })); }
+      const { data: s } = await sb.auth.getSession();
+      if (!s || !s.session) fail('ログインが切れました');
+      const out = [];
+      for (let from = 0; ; from += 1000) { // 1回に読めるのは1000行まで
+        let q = sb.from('partner_notes').select('id, shop_id, shop_name, kind, body, done, done_by, hidden, user_id, display_name, created_at, updated_at').order('id').range(from, from + 999);
+        if (since) q = q.gte('updated_at', since);
+        const { data, error } = await q;
+        if (error) fail(error);
+        out.push(...data.map(({ user_id, ...r }) => ({ ...r, mine: user_id === s.session.user.id })));
+        if (data.length < 1000) return out;
+      }
+    },
+    async addPartnerNote(n) {
+      const row = { shop_id: n.shopId, shop_name: String(n.shopName || '').slice(0, 200), kind: n.kind, body: String(n.body || '').trim().slice(0, 1000) };
+      if (!row.body) fail('メモが空です');
+      if (!cloud) {
+        const me = ssGet(LS.me) || {}, all = lsGet(LS.partnerNotes, []), at = new Date().toISOString();
+        all.push({ ...row, id: Date.now(), done: false, done_by: '', hidden: false, login_id: me.loginId, display_name: me.displayName, created_at: at, updated_at: at });
+        if (!lsSet(LS.partnerNotes, all)) fail('保存できませんでした'); return;
+      }
+      const { error } = await sb.from('partner_notes').insert(row);
+      if (error) fail(error);
+    },
+    async updatePartnerNote(id, patch) { // done（済み）か hidden（取り消し）だけ
+      if (!cloud) {
+        const all = lsGet(LS.partnerNotes, []), r = all.find((x) => x.id === id);
+        if (r) Object.assign(r, patch, 'done' in patch ? { done_by: patch.done ? (ssGet(LS.me) || {}).displayName : '' } : {}, { updated_at: new Date().toISOString() });
+        lsSet(LS.partnerNotes, all); return;
+      }
+      const { data, error } = await sb.from('partner_notes').update(patch).eq('id', id).select('id');
+      if (error) fail(error);
+      if (!data || !data.length) fail('更新できませんでした');
     },
 
     // ---------- 入口の「タイルの数字」2026-12-09（入金待ち・週の売上 など。portal_today と同じ守り＝窓口が役割を確かめて、見せてよい分だけ返す） ----------
