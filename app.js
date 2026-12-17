@@ -1691,10 +1691,17 @@
     const paid = p ? `<li><span class="pt-paid">有料</span> ${Number(p.count)}台（最後 ${esc(fmtDate(p.last))}）<br>${p.what.map((w) => `${esc(w.name)} ${Number(w.n)}台`).join('／')}</li>` : '';
     return demos || paid ? `<ul class="pt-jobs">${demos}${paid}</ul>` : '';
   }
+  // 提携店との Telegram グループの様子（会話を読んでまとめたもの。確かめた日も必ず出す）
+  function ptGroupHtml(g) {
+    if (!g) return '';
+    const line = (k, v) => v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '';
+    return `<div class="pt-group"><b>💬 グループの様子</b><dl>${line('今', g.now)}${line('次にやること', g.next)}${line('入金', g.pay)}</dl>
+      <small>${g.last ? `最後の会話 ${esc(fmtDate(g.last))}・` : ''}${g.checked ? `${esc(fmtDate(g.checked))} に確かめた内容` : ''}</small></div>`;
+  }
   function ptFiltered() {
     const q = ptQ.trim().toLowerCase();
     return ptSorted(ptData.shops.filter((s) => (ptState === 'all' || (ptState === 'follow' ? s.follow : ptState === 'demo' ? ptDemos(s).length > 0 : s.state === ptState)) &&
-      (!ptAdv || s.advice === ptAdv) && (!ptType || s.types.includes(ptType)) && (!q || (s.name + ' ' + s.memo + ' ' + pnFor(s).map((n) => n.body).join(' ')).toLowerCase().includes(q))), ptSort);
+      (!ptAdv || s.advice === ptAdv) && (!ptType || s.types.includes(ptType)) && (!q || (s.name + ' ' + s.memo + ' ' + (s.group ? `${s.group.now} ${s.group.next} ${s.group.pay}` : '') + ' ' + pnFor(s).map((n) => n.body).join(' ')).toLowerCase().includes(q))), ptSort);
   }
   function ptRowsHtml() {
     const rows = ptFiltered();
@@ -1704,6 +1711,7 @@
         <span class="pt-no">${i + 1}</span>
         <div class="pt-main"><b>${esc(s.name)}</b><span class="pt-tags">${ptTypeTag(s.types)}${s.reaction && s.state !== 'partner' ? `<span class="pt-react">反応：${esc(PT_REACT[s.reaction] || s.reaction)}</span>` : ''}</span>
           ${s.advice && ptData.advice && ptData.advice[s.advice] ? `<p class="pt-adv">💡 ${esc(ptData.advice[s.advice])}</p>` : ''}
+          ${ptGroupHtml(s.group)}
           ${ptJobsHtml(s)}
           ${s.next ? `<p class="pt-next">➡️ ${esc(s.next)}${s.due ? `（${esc(fmtDate(s.due))}）` : ''}</p>` : ''}
           ${s.memo ? `<p class="pt-memo" data-memo title="押すと全部読めます">${esc(s.memo)}</p>` : ''}</div>
@@ -1749,10 +1757,12 @@
         <p>A デモ決定＝試しに1台作業する約束ができた ／ B 興味あり ／ C 保留＝返事待ち ／ D 断り</p>
         <h3>施工の記録</h3>
         <p><span class="pt-demo">無料デモ</span> お試しで無料で作業した車。日にち・車・やったこと（洗車・ガラスなど）が出ます。<br><span class="pt-paid">有料</span> お金をいただいた作業。台数と中身のまとめです。<br>現場アプリでお店を選んで記録した作業が、自動で出ます。お店を選んでいない作業は出ません。</p>
+        <h3>グループの様子</h3>
+        <p>提携中の会社との Telegram グループの会話を読んで、今の状況・次にやること・入金をまとめたものです。「○日に確かめた内容」より後の会話は、まだ入っていません。</p>
         <h3>みんなのメモと地図</h3>
         <ul><li>会社ごとの「メモを書く」で、話したことを残せます。種類は「メモ」「決まったこと」「やること」の3つ</li><li>書いたメモは、この画面を開いているほかの人にも、10秒ほどで自動で出ます。見えるのは管理者と経営だけです</li><li>地図のピンの番号は、一覧の番号と同じです。「3番の会社」と言えば、みんなが同じ会社を見られます</li></ul>
         <h3>できること</h3>
-        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>「社外用の PDF・印刷」には、メモ・反応・施工の記録・地図は入りません</li></ul>
+        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>「社外用の PDF・印刷」には、メモ・反応・グループの様子・施工の記録・地図は入りません</li></ul>
       </details>
       <div class="pt-chips">${chip('all', 'すべて', ptData.shops.length)}${chip('partner', '提携中', n((s) => s.state === 'partner'))}${chip('onboarding', '提携準備中', n((s) => s.state === 'onboarding'))}${chip('visited', '訪問済み', n((s) => s.state === 'visited'))}${chip('follow', 'もう一度訪問', n((s) => s.follow))}${chip('demo', '無料デモ済み', n((s) => ptDemos(s).length > 0))}</div>
       ${ptAdviceHtml()}

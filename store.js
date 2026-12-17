@@ -51,6 +51,7 @@
     lat: r[3] ? 11.58 + i / 1000 : null, lng: r[3] ? 104.9 : null, extHold: !!r[7],
     demos: i === 2 ? [{ date: '2026-09-28', car: 'Demo Sedan', what: ['洗車', 'ガラスコーティング（3面＋ドアミラー）'] }] : i === 0 ? [{ date: '2026-12-09', car: 'Demo SUV', what: ['ヘッドライト磨き（SAMURAI MAGIC）'] }] : [],
     paid: i === 0 ? { count: 12, last: '2026-12-15', what: [{ name: 'ボディ磨き', n: 10 }, { name: '洗車', n: 2 }] } : null,
+    group: i === 0 ? { now: '3台を磨いて完了。次の2台の話が出ている', next: '2台の日にちを決める', pay: '3台・75$ が入金待ち', last: '2026-12-16', checked: '2026-12-17' } : null,
     advice: r[2] === 'partner' || r[5] === 'D' ? '' : r[2] === 'onboarding' ? 'setup' : !r[6] ? 'nonote' : /上司/.test(r[6]) ? 'boss' : 'wait', follow: r[2] !== 'partner' && r[5] !== 'D' && r[4] >= 30 })) };
   const DEMO_INVENTORY = { ok: true, at: '12/9 14:00', lastCounted: '2026-12-05', countedThisWeek: true, items: [
     { id: 'D-01', name: 'マイクロファイバークロス', count: 3, unit: '枚', line: 10, low: true, counted: '2026-12-05' },
