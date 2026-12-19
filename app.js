@@ -465,7 +465,8 @@
   const LEAVE_KIND = { dayoff: '休み', sick: '病気', family: '家族の用事', other: 'その他' };
   const LEAVE_ST = { pending: ['承認待ち', 'badge-warn'], approved: ['承認', 'badge-ok'], rejected: ['却下', 'badge-mute'], cancelled: ['取り消し', 'badge-mute'] };
   const leaveBadge = (s) => `<span class="badge ${(LEAVE_ST[s] || ['', 'badge-mute'])[1]}">${esc((LEAVE_ST[s] || [s])[0])}</span>`;
-  const leaveDays = (r) => Math.round((parseYMD(r.end_date) - parseYMD(r.start_date)) / 86400000) + 1;
+  const leaveDays = (r) => (r.part === 'am' || r.part === 'pm') ? 0.5 : Math.round((parseYMD(r.end_date) - parseYMD(r.start_date)) / 86400000) + 1;
+  const leaveSpan = (r) => (r.part === 'am' ? '午前休・' : r.part === 'pm' ? '午後休・' : '') + leaveDays(r) + '日';   // 2026-12-19: 午前休・午後休は 0.5日
   const pendingCount = () => leaves.filter((r) => r.status === 'pending').length;
 
   // 勤務・休みタブの中身（月ごと）
@@ -552,7 +553,7 @@
         <section class="card card-pad leave-row">
           <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b><div class="lr-sub">${fmtDate(r.created_at ? r.created_at.slice(0, 10) : '')} に申請</div></div></div>
           <div class="leave-body">
-            <div><b>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? ' 〜 ' + fmtDate(r.end_date) : ''}</b>（${leaveDays(r)}日） ・ ${esc(LEAVE_KIND[r.kind] || r.kind)} ${leaveBadge(r.status)}</div>
+            <div><b>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? ' 〜 ' + fmtDate(r.end_date) : ''}</b>（${leaveSpan(r)}） ・ ${esc(LEAVE_KIND[r.kind] || r.kind)} ${leaveBadge(r.status)}</div>
             ${r.reason ? `<div class="lr-sub">理由: ${esc(r.reason)}</div>` : ''}
             ${r.admin_note ? `<div class="lr-sub">メモ: ${esc(r.admin_note)}</div>` : ''}
           </div>
@@ -798,7 +799,7 @@
     const workTab = `<div id="workBox"><p class="empty">読み込み中…</p></div>
       <section class="card card-pad" style="margin-top:16px"><h2 class="card-title"><span class="mark"></span>休暇申請の記録</h2>
         ${myLeaves.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>期間</th><th>種類</th><th>理由</th><th>結果</th></tr></thead><tbody>
-          ${myLeaves.map((r) => `<tr><td>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? '〜' + fmtDate(r.end_date) : ''}（${leaveDays(r)}日）</td><td>${esc(LEAVE_KIND[r.kind] || r.kind)}</td><td>${esc(r.reason || '—')}</td><td>${leaveBadge(r.status)}</td></tr>`).join('')}
+          ${myLeaves.map((r) => `<tr><td>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? '〜' + fmtDate(r.end_date) : ''}（${leaveSpan(r)}）</td><td>${esc(LEAVE_KIND[r.kind] || r.kind)}</td><td>${esc(r.reason || '—')}</td><td>${leaveBadge(r.status)}</td></tr>`).join('')}
           </tbody></table></div>` : '<p class="empty">申請はまだありません。</p>'}
       </section>`;
 

@@ -13,6 +13,7 @@
   const EN = {
     hello: 'Hello, {name}', request_title: 'Request a day off', from: 'From', to: 'To', type: 'Type',
     type_dayoff: 'Day off', type_sick: 'Sick', type_family: 'Family matter', type_other: 'Other',
+    part: 'How long', part_full: 'Full day', part_am: 'Morning off', part_pm: 'Afternoon off',
     reason: 'Reason (optional)', send: 'Send request', sent_ok: 'Request sent. Please wait for approval.',
     need_dates: 'Please choose the dates.', bad_range: 'The end date is before the start date.',
     my_requests: 'Your requests', none_yet: 'No requests yet.', st_pending: 'Waiting', st_approved: 'Approved',
@@ -56,6 +57,7 @@
     signin: 'ログイン', login_id: 'ログインID', password: 'パスワード', login_failed: 'ログインできません。IDとパスワードを確かめてください。',
     hello: 'こんにちは、{name}さん', request_title: '休みを申請する', from: '開始日', to: '終了日', type: '種類',
     type_dayoff: '休み', type_sick: '病気', type_family: '家族の用事', type_other: 'その他',
+    part: '休む長さ', part_full: '1日休み', part_am: '午前休', part_pm: '午後休',
     reason: '理由（書かなくてもOK）', send: '申請を送る', sent_ok: '送りました。承認を待ってください。',
     need_dates: '日付を選んでください。', bad_range: '終了日が開始日より前になっています。',
     my_requests: 'あなたの申請', none_yet: 'まだ申請はありません。', st_pending: '承認待ち', st_approved: '承認されました',
@@ -107,6 +109,7 @@
     root.querySelectorAll('[data-lang-set]').forEach((b) => b.addEventListener('click', () => { setLang(b.dataset.langSet); rerender(); }));
   }
   const KINDS = ['dayoff', 'sick', 'family', 'other'];
+  const PARTS = ['full', 'am', 'pm'];   // 1日休み／午前休／午後休（2026-12-19）。午前休・午後休は1日だけ
   const RELS = ['wife', 'husband', 'son', 'daughter', 'father', 'mother', 'brother_older', 'sister_older', 'brother_younger', 'sister_younger', 'grand', 'other'];
   // 場所（今の住まい・実家）。座標があれば Google マップで開ける
   const mapUrl = (loc) => loc && loc.lat != null ? `https://www.google.com/maps?q=${loc.lat},${loc.lng}` : (loc && loc.url) || '';
@@ -199,6 +202,9 @@
               <label class="field"><span class="t-stack">${T('from')}</span><input type="date" id="lFrom" min="${ymd(today)}"></label>
               <label class="field"><span class="t-stack">${T('to')}</span><input type="date" id="lTo" min="${ymd(today)}"></label>
             </div>
+            <div class="field"><span class="t-stack">${T('part')}</span>
+              <div class="kind-btns">${PARTS.map((k, i) => `<label class="kind"><input type="radio" name="lPart" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('part_' + k)}</span></label>`).join('')}</div>
+            </div>
             <div class="field"><span class="t-stack">${T('type')}</span>
               <div class="kind-btns">${KINDS.map((k, i) => `<label class="kind"><input type="radio" name="lKind" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('type_' + k)}</span></label>`).join('')}</div>
             </div>
@@ -216,7 +222,7 @@
                 <b>${esc(r.start_date)}${r.end_date !== r.start_date ? ' – ' + esc(r.end_date) : ''}</b>
                 <span class="s-badge t-stack">${T('st_' + r.status)}</span>
               </div>
-              <div class="s-req-sub">${T('type_' + r.kind)} ・ ${T('days', { n: days(r.start_date, r.end_date) })}</div>
+              <div class="s-req-sub">${T('type_' + r.kind)} ・ ${r.part === 'am' || r.part === 'pm' ? T('part_' + r.part) : T('days', { n: days(r.start_date, r.end_date) })}</div>
               ${r.reason ? `<div class="s-req-sub">${esc(r.reason)}</div>` : ''}
               ${r.admin_note ? `<div class="s-note"><span class="t-stack">${T('admin_note')}</span>${esc(r.admin_note)}</div>` : ''}
               ${r.status === 'pending' ? `<button class="btn btn-sm" data-cancel="${esc(r.id)}">${T('cancel_req')}</button>` : ''}
@@ -230,10 +236,16 @@
       try { await Store.updateLeave(id, { status: 'cancelled' }); } catch (e) { alert(e.message); }
       renderLeave(me, root);
     }));
+    // 午前休・午後休は1日だけ: 終了日を開始日にそろえて、選べなくする
+    const partOf = () => { const v = (root.querySelector('input[name=lPart]:checked') || {}).value; return PARTS.indexOf(v) !== -1 ? v : 'full'; };
+    const syncPart = () => { const half = partOf() !== 'full'; const t = root.querySelector('#lTo'); if (half) t.value = root.querySelector('#lFrom').value; t.disabled = half; };
+    root.querySelectorAll('input[name=lPart]').forEach((el) => el.addEventListener('change', syncPart));
+    root.querySelector('#lFrom').addEventListener('change', syncPart);
     root.querySelector('#leaveForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const msg = root.querySelector('#lMsg');
-      const from = root.querySelector('#lFrom').value; const to = root.querySelector('#lTo').value || from;
+      const part = partOf();
+      const from = root.querySelector('#lFrom').value; const to = part !== 'full' ? from : (root.querySelector('#lTo').value || from);
       const show = (key) => { msg.innerHTML = T(key); msg.hidden = false; };
       if (!from) return show('need_dates');
       if (to < from) return show('bad_range');
@@ -241,7 +253,7 @@
       const btn = root.querySelector('#leaveForm button[type=submit]');
       if (btn.disabled) return; btn.disabled = true; // 二重送信を防ぐ
       try {
-        const newId = await Store.createLeave({ staff_id: me.staffId, start_date: from, end_date: to, kind, reason: root.querySelector('#lReason').value.trim() });
+        const newId = await Store.createLeave({ staff_id: me.staffId, start_date: from, end_date: to, kind, part, reason: root.querySelector('#lReason').value.trim() });
         leaveNotify(newId);   // 管理グループへ知らせる（待たない。届かなかった分は、次にこの画面を開いた時にもう一度）
         await renderLeave(me, root);
         const m2 = root.querySelector('#lMsg'); m2.innerHTML = T('sent_ok'); m2.hidden = false; m2.classList.add('ok');
