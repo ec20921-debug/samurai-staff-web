@@ -246,6 +246,16 @@
     });
   }
 
+  // 2つの申告の中身が同じか（項目の並び順・空の項目・家族の空行のちがいは無視する）
+  function reportKey(v) {
+    if (Array.isArray(v)) return '[' + v.map(reportKey).filter((x) => x !== '{}' && x !== '""').join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort().map((k) => [k, reportKey(v[k])]).filter(([, x]) => x !== '""' && x !== '{}' && x !== '[]' && x !== 'null').map(([k, x]) => JSON.stringify(k) + ':' + x).join(',') + '}';
+    }
+    return v === undefined || v === null ? 'null' : JSON.stringify(typeof v === 'string' ? v.trim() : v);
+  }
+  function sameReport(a, b) { return reportKey(a || {}) === reportKey(b || {}); }
+
   // ② 自分のこと（前回送った内容があれば、それを入れた状態で開く）
   let meDraft = null;
   async function renderMe(me, root) {
@@ -331,6 +341,11 @@
       const filled = Object.entries(clean).some(([k, v]) => k === 'family' ? v.length : k === 'emergency' ? Object.values(v).some(Boolean) : !!v);
       if (!filled) { msg.innerHTML = T('me_empty'); msg.hidden = false; return; }
       const btn = form.querySelector('button[type=submit]'); if (btn.disabled) return; btn.disabled = true;
+      // 2026-12-19: 前に送った内容とまったく同じなら、もう一度は送らない（電波が悪い時などに続けて押されて、同じ申告が7件できた）
+      //   送ったあとの画面は前回の内容が入った状態で開くので、何も変えずに押した分はここで止まる。本人には「送りました」と出す
+      if (last && sameReport(last.data, clean)) {
+        btn.disabled = false; msg.innerHTML = T('me_sent'); msg.hidden = false; msg.classList.add('ok'); return;
+      }
       try {
         await Store.createSelfReport(me.staffId, clean);
         meDraft = null; await renderMe(me, root);
