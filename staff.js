@@ -1,8 +1,10 @@
 // =============================================================
-// 現場スタッフ用の画面（タブ2つ）
+// 現場スタッフ用の画面（タブ3つ）
 //   ① 休みの申請 … 自分の申請と結果だけ見られる
 //   ② 自分のこと … 時間のあるときに、名前・誕生日・出身・家族などを入れて送る（自己申告）
 //      送った内容は「確認待ち」で保存され、日本メンバーが確認して名鑑に反映する
+//   ③ 使い方 … アプリの説明動画を開く（2026-12-19 Daisuke「分からなくなったら説明動画を見れば分かるように」）
+//      リンクは portal_links（roles に staff が入った行）から読む。画面のファイルには書かない。何の動画かは metric の合言葉（guide_◯◯）で決める
 // - 名鑑（ほかの人のカルテ）は見られない
 // - 文言は クメール語／英語／日本語。クメール語は Panha 校閲済み（i18n/km.json・km_me.json と各 review.md）
 // =============================================================
@@ -35,7 +37,18 @@
     rel_brother_older: 'Older brother', rel_sister_older: 'Older sister', rel_brother_younger: 'Younger brother', rel_sister_younger: 'Younger sister',
     f_fnote: 'What they do (job or school)', f_home_loc: 'Where you live now', f_village_loc: "Your family's home (village)",
     btn_here: 'Use my location now', btn_here_tip: 'Press this when you are at that place.', f_maplink: 'Or paste a Google Maps link',
-    loc_saved: 'Location saved', loc_denied: 'Could not get your location. Please allow location, or paste a link.', loc_open: 'Open the map', loc_clear: 'Clear'
+    loc_saved: 'Location saved', loc_denied: 'Could not get your location. Please allow location, or paste a link.', loc_open: 'Open the map', loc_clear: 'Clear',
+    // 使い方の動画
+    tab_guide: 'How to', guide_title: 'How to use the apps (videos)', guide_lead: 'If you are not sure what to do, tap the video you need.',
+    guide_empty: 'There are no videos now.', guide_error: 'Could not load the list. Please try again where you have internet.',
+    g_fieldjob: 'Car jobs (FIELD)', g_fieldjob_n: 'Photos, work time, payment, referred customers',
+    g_field: 'Attendance, expenses, stock (FIELD)', g_field_n: 'Clock in and out, receipts, counting stock',
+    g_osouji: 'Morning cleaning', g_osouji_n: 'How to do your turn and send photos',
+    g_nihongo: 'Japanese study (NIHONGO)', g_nihongo_n: 'How to study every day',
+    g_nyumon: 'Learn the job (NYUMON)', g_nyumon_n: 'Study the steps of our work',
+    g_dojo: 'Learn the skills (DOJO)', g_dojo_n: 'Study technical knowledge',
+    g_staff: 'This app (STAFF)', g_staff_n: 'Day off requests and about me',
+    g_map: 'All our apps (1 page, PDF)', g_map_n: 'Which app to use for what'
   };
   // 日本語（ロン君など日本語が分かるスタッフ向け・やさしい言い方）
   const JA = {
@@ -65,7 +78,17 @@
     rel_brother_older: '兄', rel_sister_older: '姉', rel_brother_younger: '弟', rel_sister_younger: '妹',
     f_fnote: '何をしているか（仕事・学校）', f_home_loc: '今住んでいるところ', f_village_loc: '実家（村）',
     btn_here: '今いる場所を使う', btn_here_tip: 'その場所にいるときに押してください。', f_maplink: 'または Google マップのリンクを貼る',
-    loc_saved: '場所を入れました', loc_denied: '場所を取れませんでした。位置情報を許可するか、リンクを貼ってください。', loc_open: '地図を開く', loc_clear: '消す'
+    loc_saved: '場所を入れました', loc_denied: '場所を取れませんでした。位置情報を許可するか、リンクを貼ってください。', loc_open: '地図を開く', loc_clear: '消す',
+    tab_guide: '使い方', guide_title: 'アプリの使い方（動画）', guide_lead: '分からなくなったら、見たい動画を押してください。',
+    guide_empty: '今は動画がありません。', guide_error: '動画の一覧を読めませんでした。電波のある所で、もう一度開いてください。',
+    g_fieldjob: '車の作業（FIELD）', g_fieldjob_n: '写真・作業の時間・支払い・紹介のお客さん',
+    g_field: '出勤・経費・在庫（FIELD）', g_field_n: '出勤と退勤・レシート・在庫を数える',
+    g_osouji: '朝のおそうじ', g_osouji_n: '当番のやり方・写真の送り方',
+    g_nihongo: '日本語の勉強（NIHONGO）', g_nihongo_n: '毎日の勉強のしかた',
+    g_nyumon: '仕事を覚える（NYUMON）', g_nyumon_n: '仕事の流れの勉強',
+    g_dojo: '技術を覚える（DOJO）', g_dojo_n: '技術の知識の勉強',
+    g_staff: 'このアプリ（STAFF）', g_staff_n: '休みの申請・自分のこと',
+    g_map: 'アプリの一覧（1枚・PDF）', g_map_n: 'どのアプリを何に使うか'
   };
   let KM = {};
   const LANGS = [['km', 'ខ្មែរ'], ['en', 'English'], ['ja', '日本語']];
@@ -102,7 +125,7 @@
 
   async function loadKm() {
     const get = async (f) => { try { const r = await fetch(f, { cache: 'no-cache' }); return r.ok ? await r.json() : {}; } catch (e) { return {}; } };
-    KM = Object.assign({}, await get('i18n/km.json'), await get('i18n/km_me.json'));
+    KM = Object.assign({}, await get('i18n/km.json'), await get('i18n/km_me.json'), await get('i18n/km_guide.json'));
   }
 
   // 生年月日の「年・月・日」（年だけでもよい）
@@ -133,6 +156,7 @@
         <div class="s-tabs">
           <button type="button" data-stab="leave" class="${TAB === 'leave' ? 'on' : ''}">${T('tab_leave')}</button>
           <button type="button" data-stab="me" class="${TAB === 'me' ? 'on' : ''}">${T('tab_me')}</button>
+          <button type="button" data-stab="guide" class="${TAB === 'guide' ? 'on' : ''}">${T('tab_guide')}</button>
         </div>
         <div id="sBody"></div>
       </div>`;
@@ -141,7 +165,25 @@
     bindLangSwitch(root, () => render(me, root, onSignOut));
     root.querySelectorAll('[data-stab]').forEach((b) => b.addEventListener('click', () => { TAB = b.dataset.stab; render(me, root, onSignOut); }));
     const body = root.querySelector('#sBody');
-    if (TAB === 'me') await renderMe(me, body); else await renderLeave(me, body);
+    if (TAB === 'me') await renderMe(me, body); else if (TAB === 'guide') await renderGuide(body); else await renderLeave(me, body);
+  }
+
+  // ③ 使い方（アプリの説明動画）
+  async function renderGuide(root) {
+    let rows = null;
+    try { rows = (await Store.listStaffGuides()).filter((r) => /^https:\/\//.test(r.url)); } catch (e) { rows = null; }
+    if (!root.isConnected) return; // 読んでいる間に別のタブへ移った
+    const tile = (r) => {
+      const k = String(r.metric || '').replace(/^guide_/, 'g_');
+      const known = k in EN; // 合言葉を知らない新しい行は、表に書いた名前をそのまま出す
+      return `<a class="s-guide" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">
+        <span class="s-guide-i">${esc(r.icon || '🎬')}</span>
+        <span class="s-guide-t"><b>${known ? T(k) : esc(r.title)}</b><small>${known ? T(k + '_n') : esc(r.note || '')}</small></span>
+        <span class="s-guide-go">▶</span></a>`;
+    };
+    root.innerHTML = `<section class="card card-pad"><h2 class="card-title"><span class="mark"></span><span class="t-stack">${T('guide_title')}</span></h2>
+      <p class="s-tip" style="margin:0 0 12px">${T('guide_lead')}</p>
+      ${rows === null ? `<p class="s-msg">${T('guide_error')}</p>` : rows.length ? rows.map(tile).join('') : `<p class="s-tip">${T('guide_empty')}</p>`}</section>`;
   }
 
   // ① 休みの申請

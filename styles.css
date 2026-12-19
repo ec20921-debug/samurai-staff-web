@@ -325,9 +325,16 @@ dl.kv dt:first-of-type,dl.kv dd:first-of-type{border-top:0;}
 .s-req .btn{margin-top:8px;}
 
 /* ---------- 現場スタッフ画面のタブと「自分のこと」 ---------- */
-.s-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 12px;}
+.s-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 12px;}
 .s-tabs button{border:1px solid var(--line-2);background:var(--surface);border-radius:10px;padding:10px;font-weight:700;cursor:pointer;font-size:14px;}
 .s-tabs button.on{background:var(--sm-card);color:var(--sm-gold-bright);border-color:#000;}
+.s-guide{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 12px;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--ink);text-decoration:none;}
+.s-guide:active{border-color:var(--accent);background:var(--accent-soft);}
+.s-guide-i{flex:0 0 auto;font-size:24px;}
+.s-guide-t{flex:1;min-width:0;display:grid;gap:2px;line-height:1.55;}
+.s-guide-t b{font-size:15px;}
+.s-guide-t small{font-size:12.5px;color:var(--ink-2);}
+.s-guide-go{flex:0 0 auto;color:var(--accent);}
 .s-h3{font-size:14px;margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--line);}
 .s-fam{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--surface-2);}
 .s-fam .btn{margin-top:-4px;}
