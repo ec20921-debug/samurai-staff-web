@@ -203,7 +203,7 @@
               <label class="field"><span class="t-stack">${T('to')}</span><input type="date" id="lTo" min="${ymd(today)}"></label>
             </div>
             <div class="field"><span class="t-stack">${T('part')}</span>
-              <div class="kind-btns">${PARTS.map((k, i) => `<label class="kind"><input type="radio" name="lPart" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('part_' + k)}</span></label>`).join('')}</div>
+              <div class="kind-btns three">${PARTS.map((k, i) => `<label class="kind"><input type="radio" name="lPart" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('part_' + k)}</span></label>`).join('')}</div>
             </div>
             <div class="field"><span class="t-stack">${T('type')}</span>
               <div class="kind-btns">${KINDS.map((k, i) => `<label class="kind"><input type="radio" name="lKind" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('type_' + k)}</span></label>`).join('')}</div>
@@ -241,6 +241,7 @@
     const syncPart = () => { const half = partOf() !== 'full'; const t = root.querySelector('#lTo'); if (half) t.value = root.querySelector('#lFrom').value; t.disabled = half; };
     root.querySelectorAll('input[name=lPart]').forEach((el) => el.addEventListener('change', syncPart));
     root.querySelector('#lFrom').addEventListener('change', syncPart);
+    root.querySelector('#lFrom').addEventListener('change', () => { const f = root.querySelector('#lFrom').value; if (f) root.querySelector('#lTo').min = f; });   // 終了日は開始日より前を選べない
     root.querySelector('#leaveForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const msg = root.querySelector('#lMsg');
@@ -377,7 +378,8 @@
       const btn = form.querySelector('button[type=submit]'); if (btn.disabled) return; btn.disabled = true;
       // 2026-12-19: 前に送った内容とまったく同じなら、もう一度は送らない（電波が悪い時などに続けて押されて、同じ申告が7件できた）
       //   送ったあとの画面は前回の内容が入った状態で開くので、何も変えずに押した分はここで止まる。本人には「送りました」と出す
-      if (last && sameReport(last.data, clean)) {
+      //   日本側が「見送り」にした申告は別: 同じ内容でも送り直せる（送り直しが黙って消えないように）
+      if (last && last.status !== 'dismissed' && sameReport(last.data, clean)) {
         btn.disabled = false; msg.innerHTML = T('me_sent'); msg.hidden = false; msg.classList.add('ok'); return;
       }
       try {

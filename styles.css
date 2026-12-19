@@ -308,6 +308,8 @@ dl.kv dt:first-of-type,dl.kv dd:first-of-type{border-top:0;}
 .field input[type="date"]{-webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;min-width:0;max-width:100%;min-height:40px;line-height:1.3;}
 .field input[type="date"]::-webkit-date-and-time-value{text-align:left;}
 .kind-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.kind-btns.three{grid-template-columns:1fr 1fr 1fr;}
+.kind-btns.three .kind{padding-left:8px;padding-right:8px;}
 .kind{display:flex;align-items:center;gap:8px;border:1px solid var(--line-2);border-radius:10px;padding:10px;cursor:pointer;background:var(--surface);}
 .kind .t-stack{display:block;flex:1 1 auto;min-width:0;text-align:left;word-break:keep-all;}
 .field .kind input,.kind input{flex:0 0 auto;width:auto;margin:0;}

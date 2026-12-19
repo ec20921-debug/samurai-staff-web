@@ -492,7 +492,7 @@
           const lastDay = i === 0 ? t.getDate() : new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
           const leaveN = leaves.filter((r) => r.staff_id === id && r.status === 'approved').reduce((s, r) => {
             let n = 0; for (let x = parseYMD(r.start_date); x <= parseYMD(r.end_date); x = new Date(x.getFullYear(), x.getMonth(), x.getDate() + 1)) {
-              if (ymdStr(x).slice(0, 7) === key && x.getDate() <= lastDay) n++; }
+              if (ymdStr(x).slice(0, 7) === key && x.getDate() <= lastDay) n += (r.part === 'am' || r.part === 'pm') ? 0.5 : 1; }
             return s + n; }, 0);
           months.push({ label: `${d.getMonth() + 1}月`, days: inM.length, hours: Math.round(inM.reduce((s, r) => s + (r.work_minutes || 0), 0) / 60),
             missing: inM.filter((r) => r.clock_in && !r.clock_out).length, off: Math.max(lastDay - inM.length, 0), leave: leaveN });
@@ -551,7 +551,7 @@
       <div class="toolbar"><div class="seg">${[['pending', `承認待ち（${pendingCount()}）`], ['approved', '承認'], ['rejected', '却下'], ['all', 'すべて']].map(([k, l]) => `<button data-lf="${k}" class="${leaveFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${rows.length ? `<div class="stack">${rows.map((r) => { const p = who(r.staff_id); return `
         <section class="card card-pad leave-row">
-          <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b><div class="lr-sub">${fmtDate(r.created_at ? r.created_at.slice(0, 10) : '')} に申請</div></div></div>
+          <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b><div class="lr-sub">${fmtDate(r.created_at ? isoLocalDay(r.created_at) : '')} に申請</div></div></div>
           <div class="leave-body">
             <div><b>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? ' 〜 ' + fmtDate(r.end_date) : ''}</b>（${leaveSpan(r)}） ・ ${esc(LEAVE_KIND[r.kind] || r.kind)} ${leaveBadge(r.status)}</div>
             ${r.reason ? `<div class="lr-sub">理由: ${esc(r.reason)}</div>` : ''}
@@ -568,15 +568,20 @@
     document.querySelectorAll('[data-dec]').forEach((b) => b.addEventListener('click', async () => {
       const raw = b.dataset.id; const id = isNaN(+raw) ? raw : +raw;
       const noteEl = document.querySelector(`[data-note="${CSS.escape(raw)}"]`);
+      const pair = [...document.querySelectorAll(`[data-dec][data-id="${CSS.escape(raw)}"]`)];
+      if (b.disabled) return; pair.forEach((x) => { x.disabled = true; });   // 連打で2回目が「更新できませんでした」になるのを防ぐ
       try {
         await Store.updateLeave(id, { status: b.dataset.dec, admin_note: noteEl ? noteEl.value.trim() : '' });
         leaves = await Store.listLeave(); toast(b.dataset.dec === 'approved' ? '承認しました' : '却下しました'); updateBadge(); route();
-      } catch (e) { alert('更新できませんでした: ' + e.message); }
+      } catch (e) {
+        alert('更新できませんでした: ' + e.message);
+        try { leaves = await Store.listLeave(); updateBadge(); route(); } catch (e2) { pair.forEach((x) => { x.disabled = false; }); }   // 本人が取り消していた時などは、読み直して今の状態を出す
+      }
     }));
   }
   function updateBadge() {
     const el = $('#leaveBadge'); if (el) { const n = pendingCount(); el.textContent = n; el.hidden = !n; }
-    const sr = $('#srBadge'); if (sr) { const n = reports.filter((r) => r.status === 'pending').length; sr.textContent = n; sr.hidden = !n; }
+    const sr = $('#srBadge'); if (sr) { const n = srLatestPending().length; sr.textContent = n; sr.hidden = !n; }
     updateAlertBadges();
   }
 
@@ -606,39 +611,68 @@
     if (key === 'homeLoc' || key === 'villageLoc') return locInput(d[key]);
     return d[key] || '';
   }
+  // 2026-12-19: 同じ人の確認待ちが何件もある時は、いちばん新しい1件だけを出す（古い申告を反映して、新しい値を古い値で上書きしないため）。
+  //   古い分は、新しい1件を反映・見送りした時に一緒に「見送り」にする
+  const srTime = (r) => Date.parse(r.created_at) || 0;
+  function srLatestPending() {
+    const seen = new Set();
+    return reports.filter((r) => r.status === 'pending').sort((a, b) => srTime(b) - srTime(a) || (b.id > a.id ? 1 : -1))
+      .filter((r) => (seen.has(r.staff_id) ? false : (seen.add(r.staff_id), true)));
+  }
+  const srOlderPending = (r) => reports.filter((x) => x.status === 'pending' && x.staff_id === r.staff_id && String(x.id) !== String(r.id));
+  // もう名鑑に入っている内容か（学校・前の仕事・家族は「足す」項目なので、同じものを2回足さない）
+  const srNorm = (v) => String(v || '').trim();
+  const srFamHas = (p, f) => (p.familyMembers || []).some((m) => m.relation === (REL_JA[f.relation] || 'その他') && srNorm(m.name) === srNorm(f.name) && srNorm(m.birthday) === srNorm(f.birthday));
+  const srBirthdayCoarser = (p, d) => !!(p && p.birthday && d.birthday && String(p.birthday).length > String(d.birthday).length && String(p.birthday).indexOf(String(d.birthday)) === 0);
+  function srAlready(p, d, key) {
+    if (!p) return false;
+    if (key === 'birthday') return srBirthdayCoarser(p, d);
+    if (key === 'school') return (p.education || []).some((e) => srNorm(e.school) === srNorm(d.school));
+    if (key === 'jobs') return (p.careerBefore || []).some((c) => srNorm(c.company) === srNorm(d.jobs));
+    if (key === 'family') return (d.family || []).length > 0 && (d.family || []).every((f) => srFamHas(p, f));
+    return false;
+  }
+  // 送った日時（UTC）を、見ている人の端末の日付にする（朝早い申請が前の日に見えないように）
+  const isoLocalDay = (iso) => { const x = new Date(iso); return isNaN(x) ? String(iso || '').slice(0, 10) : ymdStr(x); };
   let srFilter = 'pending';
   function viewReports() {
-    const rows = reports.filter((r) => srFilter === 'all' || r.status === srFilter);
+    const latest = srLatestPending(); const latestIds = new Set(latest.map((r) => String(r.id)));
+    const rows = srFilter === 'pending' ? latest : reports.filter((r) => srFilter === 'all' || r.status === srFilter);
     const st = { pending: ['確認待ち', 'badge-warn'], applied: ['反映済み', 'badge-ok'], dismissed: ['見送り', 'badge-mute'] };
     return `
       <div class="page-head"><div><h1 class="page-title">自己申告</h1><p class="page-sub">現場スタッフが自分の画面の「自分のこと」から送った内容です。名鑑に入れる項目を選んで「反映」してください。クメール語で書かれていることがあります。</p></div></div>
-      <div class="toolbar"><div class="seg">${[['pending', `確認待ち（${reports.filter((r) => r.status === 'pending').length}）`], ['applied', '反映済み'], ['dismissed', '見送り'], ['all', 'すべて']].map(([k, l]) => `<button data-srf="${k}" class="${srFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      ${rows.length ? `<div class="stack">${rows.map((r) => { const p = byId(r.staff_id); const d = r.data || {}; return `
+      <div class="toolbar"><div class="seg">${[['pending', `確認待ち（${srLatestPending().length}）`], ['applied', '反映済み'], ['dismissed', '見送り'], ['all', 'すべて']].map(([k, l]) => `<button data-srf="${k}" class="${srFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${rows.length ? `<div class="stack">${rows.map((r) => { const p = byId(r.staff_id); const d = r.data || {}; const act = r.status === 'pending' && latestIds.has(String(r.id)); const older = act ? srOlderPending(r).length : 0; return `
         <section class="card card-pad">
-          <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b> <span class="badge ${st[r.status][1]}">${st[r.status][0]}</span><div class="lr-sub">${fmtDate(String(r.created_at).slice(0, 10))} に送信</div></div></div>
-          <table class="sr-table"><thead><tr><th>項目</th><th>名鑑の今</th><th>申告の内容</th><th>${r.status === 'pending' ? '反映' : ''}</th></tr></thead><tbody>
-          ${SR_FIELDS.map(([k, label]) => { const nv = srNew(d, k); if (!nv) return ''; const cv = srCurrent(p, k); const same = cv === nv; return `
+          <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b> <span class="badge ${st[r.status][1]}">${st[r.status][0]}</span>${r.status === 'pending' && !act ? ' <span class="badge badge-mute">古い申告（新しい申告あり）</span>' : ''}<div class="lr-sub">${fmtDate(isoLocalDay(r.created_at))} に送信${older ? ` ・ これより古い申告が ${older}件あります（この申告を反映・見送りすると、一緒に見送りになります）` : ''}</div></div></div>
+          <table class="sr-table"><thead><tr><th>項目</th><th>名鑑の今</th><th>申告の内容</th><th>${act ? '反映' : ''}</th></tr></thead><tbody>
+          ${SR_FIELDS.map(([k, label]) => { const nv = srNew(d, k); if (!nv) return ''; const cv = srCurrent(p, k); const same = cv === nv || srAlready(p, d, k); return `
             <tr class="${same ? 'same' : ''}"><th>${label}</th><td class="cur">${esc(cv || '—')}</td><td class="new ${['nameKm'].includes(k) ? 'km' : ''}">${esc(nv)}</td>
-            <td>${r.status === 'pending' ? `<input type="checkbox" data-sr="${esc(r.id)}" data-key="${k}" ${same ? '' : 'checked'}>` : ''}</td></tr>`; }).join('')}
+            <td>${act ? `<input type="checkbox" data-sr="${esc(r.id)}" data-key="${k}" ${same ? '' : 'checked'}>` : ''}</td></tr>`; }).join('')}
           </tbody></table>
-          ${r.status === 'pending' ? `<div class="sr-act"><button class="btn" data-srd="${esc(r.id)}">見送る</button><button class="btn btn-gold" data-sra="${esc(r.id)}">選んだ項目を名鑑に反映</button></div>` : ''}
+          ${act ? `<div class="sr-act"><button class="btn" data-srd="${esc(r.id)}">見送る</button><button class="btn btn-gold" data-sra="${esc(r.id)}">選んだ項目を名鑑に反映</button></div>` : ''}
         </section>`; }).join('')}</div>` : '<div class="card card-pad empty">該当する申告はありません。</div>'}`;
   }
   // 申告を名鑑のカルテに入れる（家族は、名前も誕生日も空の「同じ続柄」の行があればそこを埋め、なければ足す）
   function applyReport(p, d, keys) {
     const n = JSON.parse(JSON.stringify(p)); const today = ymdStr(todayYMD());
     keys.forEach((k) => {
+      if (k === 'birthday' && srBirthdayCoarser(n, d)) return;   // 名鑑に年月日まであるのに、申告が年（年月）だけ → 上書きしない
       if (['nameKm', 'nameEn', 'birthday', 'birthplace', 'hometown', 'phone', 'likes'].includes(k)) n[k] = d[k];
-      else if (k === 'homeLoc') n.homeLocation = safeLoc(d.homeLoc);
-      else if (k === 'villageLoc') n.villageLocation = safeLoc(d.villageLoc);
-      else if (k === 'emergency') n.emergency = { name: d.emergency.name || '', relation: d.emergency.relation || '', phone: d.emergency.phone || '' };
-      else if (k === 'dream') { n.dreams = n.dreams || []; n.dreams.push({ date: today, text: d.dream }); }
-      else if (k === 'school') { n.education = n.education || []; n.education.push({ period: '', school: d.school, note: '本人の申告' }); }
-      else if (k === 'jobs') { n.careerBefore = n.careerBefore || []; n.careerBefore.push({ period: '', company: d.jobs, duty: '本人の申告' }); }
+      else if (k === 'homeLoc') { const v = safeLoc(d.homeLoc); if (v) n.homeLocation = v; }       // 読めないリンクの時は、今の場所を消さない
+      else if (k === 'villageLoc') { const v = safeLoc(d.villageLoc); if (v) n.villageLocation = v; }
+      else if (k === 'emergency') { const e0 = n.emergency || {}; n.emergency = { name: d.emergency.name || e0.name || '', relation: d.emergency.relation || e0.relation || '', phone: d.emergency.phone || e0.phone || '' }; }
+      // 「足す」項目は、同じものがもう入っていれば足さない（同じ内容の申告を2回反映しても、名鑑に2行できない）
+      else if (k === 'dream') { n.dreams = n.dreams || []; if (srNorm((n.dreams.slice(-1)[0] || {}).text) !== srNorm(d.dream)) n.dreams.push({ date: today, text: d.dream }); }
+      else if (k === 'school') { n.education = n.education || []; if (!srAlready(n, d, 'school')) n.education.push({ period: '', school: d.school, note: '本人の申告' }); }
+      else if (k === 'jobs') { n.careerBefore = n.careerBefore || []; if (!srAlready(n, d, 'jobs')) n.careerBefore.push({ period: '', company: d.jobs, duty: '本人の申告' }); }
       else if (k === 'family') {
         n.familyMembers = n.familyMembers || [];
         (d.family || []).forEach((f) => {
           const rel = REL_JA[f.relation] || 'その他';
+          if (srFamHas(n, f)) return;   // 同じ続柄・名前・誕生日の人がもういる
+          const sameName = srNorm(f.name) && n.familyMembers.find((m) => m.relation === rel && srNorm(m.name) === srNorm(f.name));
+          if (sameName) { sameName.birthday = f.birthday || sameName.birthday || ''; return; }   // 同じ人の誕生日だけが新しくなった
           const slot = n.familyMembers.find((m) => m.relation === rel && !m.name && !m.birthday);
           if (slot) { slot.name = f.name || ''; slot.birthday = f.birthday || ''; slot.note = [slot.note, f.note, '本人の申告'].filter(Boolean).join('・'); }
           else n.familyMembers.push({ relation: rel, name: f.name || '', birthday: f.birthday || '', note: [f.note, '本人の申告'].filter(Boolean).join('・') });
@@ -646,6 +680,10 @@
       }
     });
     return n;
+  }
+  // 同じ人の、これより古い確認待ちを「見送り」にする（失敗しても先へ進む。残った分は次に開いた時に出る）
+  async function srDismissOlder(r) {
+    for (const o of srOlderPending(r).filter((x) => srTime(x) <= srTime(r))) { try { await Store.setSelfReportStatus(o.id, 'dismissed'); } catch (e) { /* 次に開いた時にまた出る */ } }
   }
   function bindReports() {
     document.querySelectorAll('[data-srf]').forEach((b) => b.addEventListener('click', () => { srFilter = b.dataset.srf; route(); }));
@@ -658,12 +696,13 @@
       b.disabled = true;
       if (await persist(applyReport(p, r.data || {}, keys))) {
         try { await Store.setSelfReportStatus(idOf(b.dataset.sra), 'applied'); } catch (e) { alert('名鑑には入りましたが、申告の状態を変えられませんでした: ' + e.message); }
+        await srDismissOlder(r);
         reports = await Store.listSelfReports(); updateBadge(); toast('名鑑に反映しました'); route();
       } else b.disabled = false;
     }));
     document.querySelectorAll('[data-srd]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('この申告を見送りますか？（名鑑は変わりません）')) return;
-      try { await Store.setSelfReportStatus(idOf(b.dataset.srd), 'dismissed'); reports = await Store.listSelfReports(); updateBadge(); route(); }
+      try { const r0 = reports.find((x) => String(x.id) === b.dataset.srd); await Store.setSelfReportStatus(idOf(b.dataset.srd), 'dismissed'); if (r0) await srDismissOlder(r0); reports = await Store.listSelfReports(); updateBadge(); route(); }
       catch (e) { alert('更新できませんでした: ' + e.message); }
     }));
   }
@@ -1034,7 +1073,7 @@
     const t = String(text || '').trim(); if (!t) return null;
     let m = /^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/.exec(t) || /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/.exec(t) || /[?&]q=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/.exec(t) || /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/.exec(t);
     if (m) return { lat: +m[1], lng: +m[2] };
-    return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.[a-z.]+\/maps)/.test(t) ? { url: t } : { url: '' };
+    return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.|maps\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+\/)/.test(t) ? { url: t } : { url: '' };
   }
   // 申告などから来た場所を、数値の座標か Google マップのリンクだけに絞る（javascript: などのリンクを入れない）
   function safeLoc(l) {
@@ -1392,7 +1431,7 @@
     const out = [];
     const lv = pendingCount();
     if (lv) out.push({ key: 'leaves', icon: '✉', title: '休暇の承認待ち', tone: 'warn', summary: `${lv}件`, href: '#/leaves', lines: [] });
-    const sr = reports.filter((r) => r.status === 'pending').length;
+    const sr = srLatestPending().length;
     if (sr) out.push({ key: 'reports', icon: '✎', title: '自己申告の確認待ち', tone: 'warn', summary: `${sr}件`, href: '#/reports', lines: [] });
     const fb = (window.FeedbackBox && FeedbackBox.newCount) ? FeedbackBox.newCount() : 0;
     if (fb) out.push({ key: 'feedback', icon: '✉︎', title: '新しい要望', tone: 'warn', summary: `${fb}件`, href: '#/feedback', lines: [] });
@@ -2069,9 +2108,23 @@
   $('#tabMenu').addEventListener('click', () => setDrawer(true));
   $('#scrim').addEventListener('click', () => setDrawer(false));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) setDrawer(false); });
+  // 休暇申請・自己申告は、開くたびに読み直す（名鑑を開いたままだと、あとから来た申請が出なかった・2026-12-19）
+  let inboxAt = 0; let inboxBusy = false;
+  async function refreshInbox() {
+    if (inboxBusy || !ME || ME.role !== 'admin' || Date.now() - inboxAt < 15000) return;
+    inboxBusy = true;
+    try {
+      const sig = () => JSON.stringify([leaves.map((r) => [r.id, r.status]), reports.map((r) => [r.id, r.status])]);
+      const before = sig();
+      const got = await Promise.all([Store.listLeave(), Store.listSelfReports()]);
+      leaves = got[0]; reports = got[1]; inboxAt = Date.now();
+      if (sig() !== before) { updateBadge(); const pg = curHash().split('/')[0]; if (pg === 'leaves' || pg === 'reports') route(); }
+    } catch (e) { /* 読めない時は今の表示のまま */ } finally { inboxBusy = false; }
+  }
   function route() {
     const h = curHash();
     const [page, id] = h.split('/');
+    if (page === 'leaves' || page === 'reports' || page === 'portal') refreshInbox();
     if (page !== 'edit') draft = null;
     setDrawer(false);
     if (page !== 'partners') ptPaperClear();
