@@ -21,8 +21,19 @@
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const fail = (e) => { throw new Error((e && e.message) || String(e)); };
 
+  // 通信の失敗（電波が悪い・サーバーが返事をしない）か。ID やパスワードの間違いと分けて扱う
+  const isNetErr = (e) => !!e && (e.name === 'AuthRetryableFetchError' || e.status === 0 || e.status >= 500 || /failed to fetch|load failed|networkerror|timeout/i.test(String(e.message || '')));
+  const netFail = () => { const e = new Error('読み込めませんでした。インターネットを確かめて、もう一度お試しください。'); e.code = 'NETWORK'; throw e; };
+
   // 1人分として使える形か
   const isValidPerson = (p) => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.nameEn === 'string';
+
+  // 2026-12-19: 読んだ時の内容と更新日時を覚えておき、保存の時に「読んだあとで、ほかの人が変えていないか」を確かめる
+  const staffBase = {};   // { id: { person, at } }
+  const setBase = (person, at) => { staffBase[person.id] = { person: clone(person), at: at || null }; };
+  const stable = (v) => (Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+    : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v === undefined ? null : v));
+  const conflict = (base, theirs, at) => { const e = new Error('ほかの人が先にこのスタッフの内容を変えています'); e.code = 'CONFLICT'; e.base = base; e.theirs = theirs; e.at = at; throw e; };
 
   // デモ用: 現場スタッフとして入ったときの「自分」
   const DEMO_STAFF_ME = { role: 'staff', displayName: 'Vanna（デモ）', staffId: 's2', loginId: 'demo-staff' };
@@ -98,16 +109,19 @@
     // ---------- ログイン ----------
     async currentUser() {
       if (!cloud) return ssGet(LS.me);
-      const { data } = await sb.auth.getSession();
+      const { data, error } = await sb.auth.getSession();
+      if (error && isNetErr(error)) netFail();   // 通行証の更新が電波で失敗しただけ
       if (!data.session) return null;
       return Store._loadMe();
     },
     async _loadMe() {
       // 管理者は全員分の行が読めるので、必ず自分の user_id で絞る
-      const { data: u } = await sb.auth.getUser();
+      const { data: u, error: ue } = await sb.auth.getUser();
+      if (ue && isNetErr(ue)) netFail();
       if (!u || !u.user) fail('ログインが切れました');
       const { data, error } = await sb.from('app_users').select('login_id, display_name, role, staff_id').eq('user_id', u.user.id).maybeSingle();
-      if (error || !data) { await sb.auth.signOut(); fail(error || 'このIDは名鑑に登録されていません'); }
+      if (error) netFail();   // 読めなかっただけの時はログアウトさせない（電波が悪い所で開くと、ログインし直しになっていた・2026-12-19）
+      if (!data) { await sb.auth.signOut(); fail('このIDは名鑑に登録されていません'); }
       return { role: data.role, displayName: data.display_name, staffId: data.staff_id, loginId: data.login_id };
     },
     async signIn(loginId, password) {
@@ -119,6 +133,7 @@
       // 「suzuki」のような ID でも、メールアドレスそのものでも入れる
       const email = id.includes('@') ? id : `${id}@${EMAIL_DOMAIN}`;
       const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error && isNetErr(error)) netFail();
       if (error) { const e = new Error('IDかパスワードが違います'); e.code = 'BAD_LOGIN'; throw e; }
       return Store._loadMe();
     },
@@ -129,31 +144,48 @@
     async loadStaff() {
       if (!cloud) {
         const data = lsGet(LS.staff, null);
-        return Array.isArray(data) ? data.filter(isValidPerson) : clone(window.SAMPLE_STAFF || []);
+        const list = Array.isArray(data) ? data.filter(isValidPerson) : clone(window.SAMPLE_STAFF || []);
+        list.forEach((p) => setBase(p)); return list;
       }
-      const { data, error } = await sb.from('staff').select('id, profile').order('id');
+      const { data, error } = await sb.from('staff').select('id, profile, updated_at').order('id');
       if (error) fail(error);
-      return (data || []).map((r) => ({ ...r.profile, id: r.id })).filter(isValidPerson);
+      return (data || []).map((r) => { const p = { ...r.profile, id: r.id }; setBase(p, r.updated_at); return p; }).filter(isValidPerson);
     },
     // isNew=true のときは新規だけ（同じ ID がすでにあれば失敗させ、上書きしない）
-    async saveStaff(person, all, isNew) {
-      if (!cloud) { if (!lsSet(LS.staff, all)) fail('保存できませんでした（写真が大きすぎる可能性があります）'); return; }
+    // merged = 食い違いをまとめて保存する時の「相手の版」{ person, at }。保存できるまで、覚えている内容は進めない（途中で通信が切れて、次の保存で相手の変更を消さないように）
+    async saveStaff(person, all, isNew, merged) {
+      const base = merged || staffBase[person.id];
+      if (!cloud) {
+        const saved = lsGet(LS.staff, null); const now = Array.isArray(saved) ? saved.find((x) => x && x.id === person.id) : null;
+        if (!isNew && base && now && stable(now) !== stable(base.person)) conflict(clone(base.person), clone(now), null);
+        // ほかの人の分は、いま保存されている内容を残す
+        const list = Array.isArray(saved) ? all.map((x) => (x.id === person.id ? person : saved.find((y) => y && y.id === x.id) || x)) : all;
+        if (!lsSet(LS.staff, list)) fail('保存できませんでした（写真が大きすぎる可能性があります）');
+        setBase(person); return;
+      }
       const profile = clone(person);
       if (isNew) {
-        const { error } = await sb.from('staff').insert({ id: person.id, business: 'motors', profile });
+        const { data, error } = await sb.from('staff').insert({ id: person.id, business: 'motors', profile }).select('updated_at');
         if (error) fail(error.code === '23505' ? `${person.id} はすでに使われています。別の番号にしてください` : error);
-        return;
+        setBase(person, data && data[0] && data[0].updated_at); return;
       }
-      const { data, error } = await sb.from('staff').update({ profile }).eq('id', person.id).select('id');
+      let q = sb.from('staff').update({ profile }).eq('id', person.id);
+      if (base && base.at) q = q.eq('updated_at', base.at);   // 読んだ時から変わっていなければ保存する
+      const { data, error } = await q.select('updated_at');
       if (error) fail(error);
-      if (!data || !data.length) fail('保存できませんでした（このスタッフが見つかりません）');
+      if (data && data.length) { setBase(person, data[0].updated_at); return; }
+      const cur = await sb.from('staff').select('id, profile, updated_at').eq('id', person.id);
+      if (cur.error) fail(cur.error);
+      const row = cur.data && cur.data[0];
+      if (!row) fail('保存できませんでした（このスタッフが見つかりません）');
+      conflict(base ? clone(base.person) : {}, { ...row.profile, id: row.id }, row.updated_at);
     },
     async deleteStaff(id, all) {
       if (!cloud) { lsSet(LS.staff, all); return; }
       const { error } = await sb.from('staff').delete().eq('id', id);
       if (error) fail(error);
     },
-    saveAllDemo(all) { if (!cloud) return lsSet(LS.staff, all); return false; },
+    saveAllDemo(all) { if (!cloud) { const ok = lsSet(LS.staff, all); if (ok) all.forEach((p) => setBase(p)); return ok; } return false; },
 
     // ---------- 休暇申請 ----------
     async listLeave(staffId) {

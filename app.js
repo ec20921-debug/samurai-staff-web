@@ -126,11 +126,13 @@
   // AI は人が増えてから入れる（2026-11-07 Daisuke）。本番では config.js の aiEnabled: true で出す。デモでは見た目を確かめられるよう出す
   const AI_ON = !CLOUD || !!(window.STAFF_APP_CONFIG || {}).aiEnabled;
   let reports = []; // 自己申告（管理者は全員分）
+  let inboxErr = false; // 休暇申請・自己申告を読めなかった（「申請はありません」と見間違えないように画面に出す）
   let salaryChecks = []; // 給与の照合結果（名鑑＝正 と ルーティン経費・スタッフマスター）
   async function load() {
     staff = await Store.loadStaff();
-    try { leaves = await Store.listLeave(); } catch (e) { leaves = []; }
-    try { reports = await Store.listSelfReports(); } catch (e) { reports = []; }
+    inboxErr = false;
+    try { leaves = await Store.listLeave(); } catch (e) { leaves = []; inboxErr = true; }
+    try { reports = await Store.listSelfReports(); } catch (e) { reports = []; inboxErr = true; }
     try { salaryChecks = await Store.listSalaryChecks(); } catch (e) { salaryChecks = []; }
     loadTraining(); // 学習は待たずに読む（窓口の返事に数秒かかる。届いたら画面に書き足す）
   }
@@ -236,7 +238,45 @@
   // 保存に成功してから画面のデータを入れ替える（失敗したら何も変えない）
   async function persist(p, isNew) {
     const next = staff.some((x) => x.id === p.id) ? staff.map((x) => (x.id === p.id ? p : x)) : [...staff, p];
-    try { await Store.saveStaff(p, next, isNew); staff = next; return true; } catch (e) { alert('保存できませんでした: ' + e.message); return false; }
+    try { await Store.saveStaff(p, next, isNew); staff = next; return true; } catch (e) {
+      if (e.code === 'CONFLICT') return persistMerged(p, e, 0);
+      alert('保存できませんでした: ' + e.message); return false;
+    }
+  }
+  // 2026-12-19: 2人が同じスタッフを同時に編集した時に、先に保存した人の変更を消さない。
+  //   自分が変えた項目と、相手が変えた項目を合わせる。同じ項目を2人が変えていた時だけ、どちらにするかを聞く
+  const isEmptyVal = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+  const valKey = (v) => (Array.isArray(v) ? '[' + v.map(valKey).join(',') + ']'
+    : v && typeof v === 'object' ? '{' + Object.keys(v).filter((k) => !isEmptyVal(v[k])).sort().map((k) => JSON.stringify(k) + ':' + valKey(v[k])).join(',') + '}' : JSON.stringify(v === undefined ? null : v));
+  const sameVal = (a, b) => (isEmptyVal(a) && isEmptyVal(b)) || valKey(a) === valKey(b);
+  function mergePerson(base, mine, theirs) {
+    const out = { ...theirs }; const clash = [];
+    new Set([...Object.keys(mine), ...Object.keys(theirs), ...Object.keys(base)]).forEach((k) => {
+      const b = base[k]; const m = mine[k]; const t = theirs[k];
+      if (sameVal(m, b) || sameVal(m, t)) return;          // 自分は変えていない・同じ内容 → 今の内容のまま
+      if (sameVal(t, b)) { out[k] = m; return; }             // 変えたのは自分だけ
+      if ([b, m, t].every((v) => isEmptyVal(v) || Array.isArray(v))) {   // メモなど: 2人とも「足しただけ」なら両方残す
+        const keys = (v) => (v || []).map(valKey); const bk = keys(b); const mk = keys(m); const tk = keys(t);
+        if (bk.every((x) => mk.includes(x)) && bk.every((x) => tk.includes(x))) {
+          out[k] = [...(t || []), ...(m || []).filter((x) => !tk.includes(valKey(x)))]; return;
+        }
+      }
+      clash.push(k); out[k] = m;
+    });
+    return { out, clash };
+  }
+  const FIELD_JA = { nameEn: '英語の名前', nickname: '呼び名', nameKm: 'クメール語の名前', photo: '写真', birthday: '生年月日', birthplace: '生まれた州', hometown: '村・区・郡', phone: '電話', telegram: 'Telegram', address: '住まい',
+    homeLocation: '今の住まい（地図）', villageLocation: '実家（地図）', familyMembers: '家族', family: '家族のメモ', emergency: '緊急連絡先', likes: '好きなもの', dreams: '夢・これから', education: '学校', careerBefore: '前の仕事', careerAfter: '入社後の仕事',
+    joinDate: '入社日', role: '役職', employment: '雇用形態', status: '状態', skills: 'できる作業', languages: 'ことば', qualifications: '資格', trainings: '研修', gifts: 'プレゼント', notes: 'メモ', salary: '給与', salaryHistory: '給与の履歴', devices: '会社の端末', events: 'できごと' };
+  async function persistMerged(mine, e, tries) {
+    const { out, clash } = mergePerson(e.base || {}, mine, e.theirs); out.id = mine.id;
+    if (clash.length && !confirm(`ほかの人が先に、同じ項目（${clash.map((k) => FIELD_JA[k] || k).join('、')}）を直しています。\n\nOK: 自分の内容にする\nキャンセル: 保存しない（ほかの人の内容が残ります）`)) return false;
+    const next = staff.some((x) => x.id === out.id) ? staff.map((x) => (x.id === out.id ? out : x)) : [...staff, out];
+    try { await Store.saveStaff(out, next, false, { person: e.theirs, at: e.at }); staff = next; return true; } catch (e2) {
+      // まとめている間に、また変わっていた → もう一度だけ合わせ直す（基準は、いま合わせた相手の内容）
+      if (e2.code === 'CONFLICT' && tries < 1) return persistMerged(out, e2, tries + 1);
+      alert('保存できませんでした: ' + e2.message); return false;
+    }
   }
   function saveAllDemo() { if (!Store.saveAllDemo(staff)) { alert('保存できませんでした。'); return false; } return true; }
   const byId = (id) => staff.find((p) => p.id === id);
@@ -543,12 +583,14 @@
 
   // ---------- 画面: 休暇申請（管理者） ----------
   let leaveFilter = 'pending';
+  const inboxErrBox = () => (inboxErr ? '<div class="note-box" data-inboxerr style="margin-bottom:16px;color:var(--warn)">読み込めませんでした。下の一覧は最新ではないかもしれません。インターネットを確かめて、画面を開き直してください。</div>' : '');
   function viewLeaves() {
     const rows = leaves.filter((r) => leaveFilter === 'all' || r.status === leaveFilter);
     const who = (sid) => byId(sid);
     return `
       <div class="page-head"><div><h1 class="page-title">休暇申請</h1><p class="page-sub">現場スタッフが自分の画面から出した申請です。承認・却下すると、本人の画面に結果が出ます。</p></div></div>
-      <div class="toolbar"><div class="seg">${[['pending', `承認待ち（${pendingCount()}）`], ['approved', '承認'], ['rejected', '却下'], ['all', 'すべて']].map(([k, l]) => `<button data-lf="${k}" class="${leaveFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${inboxErrBox()}
+      <div class="toolbar"><div class="seg">${[['pending', `承認待ち（${pendingCount()}）`], ['approved', '承認'], ['rejected', '却下'], ['cancelled', '取り消し'], ['all', 'すべて']].map(([k, l]) => `<button data-lf="${k}" class="${leaveFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${rows.length ? `<div class="stack">${rows.map((r) => { const p = who(r.staff_id); return `
         <section class="card card-pad leave-row">
           <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b><div class="lr-sub">${fmtDate(r.created_at ? isoLocalDay(r.created_at) : '')} に申請</div></div></div>
@@ -560,7 +602,9 @@
           ${r.status === 'pending' ? `<div class="leave-act">
             <input data-note="${esc(r.id)}" placeholder="本人へのメモ（任意・英語かやさしい日本語で）">
             <button class="btn btn-gold btn-sm" data-dec="approved" data-id="${esc(r.id)}">承認</button>
-            <button class="btn btn-sm" data-dec="rejected" data-id="${esc(r.id)}">却下</button></div>` : ''}
+            <button class="btn btn-sm" data-dec="rejected" data-id="${esc(r.id)}">却下</button></div>` : r.status === 'approved' ? `<div class="leave-act">
+            <input data-note="${esc(r.id)}" placeholder="取り消す時の本人へのメモ（任意）">
+            <button class="btn btn-sm" data-dec="cancelled" data-id="${esc(r.id)}">承認した休暇を取り消す</button></div>` : ''}
         </section>`; }).join('')}</div>` : '<div class="card card-pad empty">該当する申請はありません。</div>'}`;
   }
   function bindLeaves() {
@@ -569,10 +613,15 @@
       const raw = b.dataset.id; const id = isNaN(+raw) ? raw : +raw;
       const noteEl = document.querySelector(`[data-note="${CSS.escape(raw)}"]`);
       const pair = [...document.querySelectorAll(`[data-dec][data-id="${CSS.escape(raw)}"]`)];
+      const cur = leaves.find((x) => String(x.id) === raw) || {}; const note = noteEl ? noteEl.value.trim() : '';
+      if (b.dataset.dec === 'cancelled' && !confirm('承認した休暇を取り消しますか？（本人の画面には「取り消し」と出ます。本人には別に伝えてください）')) return;
       if (b.disabled) return; pair.forEach((x) => { x.disabled = true; });   // 連打で2回目が「更新できませんでした」になるのを防ぐ
       try {
-        await Store.updateLeave(id, { status: b.dataset.dec, admin_note: noteEl ? noteEl.value.trim() : '' });
-        leaves = await Store.listLeave(); toast(b.dataset.dec === 'approved' ? '承認しました' : '却下しました'); updateBadge(); route();
+        await Store.updateLeave(id, { status: b.dataset.dec, admin_note: b.dataset.dec === 'cancelled' ? (note || cur.admin_note || '') : note });
+        inboxSeq++;   // この前に始まった読み直しの結果は捨てる
+        leaves = leaves.map((x) => (String(x.id) === raw ? { ...x, status: b.dataset.dec, admin_note: b.dataset.dec === 'cancelled' ? (note || cur.admin_note || '') : note } : x));
+        try { leaves = await Store.listLeave(); } catch (e3) { /* 更新はできている。一覧は手元の内容で出す */ }
+        toast({ approved: '承認しました', rejected: '却下しました', cancelled: '取り消しました' }[b.dataset.dec]); updateBadge(); route();
       } catch (e) {
         alert('更新できませんでした: ' + e.message);
         try { leaves = await Store.listLeave(); updateBadge(); route(); } catch (e2) { pair.forEach((x) => { x.disabled = false; }); }   // 本人が取り消していた時などは、読み直して今の状態を出す
@@ -641,6 +690,7 @@
     const st = { pending: ['確認待ち', 'badge-warn'], applied: ['反映済み', 'badge-ok'], dismissed: ['見送り', 'badge-mute'] };
     return `
       <div class="page-head"><div><h1 class="page-title">自己申告</h1><p class="page-sub">現場スタッフが自分の画面の「自分のこと」から送った内容です。名鑑に入れる項目を選んで「反映」してください。クメール語で書かれていることがあります。</p></div></div>
+      ${inboxErrBox()}
       <div class="toolbar"><div class="seg">${[['pending', `確認待ち（${srLatestPending().length}）`], ['applied', '反映済み'], ['dismissed', '見送り'], ['all', 'すべて']].map(([k, l]) => `<button data-srf="${k}" class="${srFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${rows.length ? `<div class="stack">${rows.map((r) => { const p = byId(r.staff_id); const d = r.data || {}; const act = r.status === 'pending' && latestIds.has(String(r.id)); const older = act ? srOlderPending(r).length : 0; return `
         <section class="card card-pad">
@@ -683,6 +733,7 @@
   }
   // 同じ人の、これより古い確認待ちを「見送り」にする（失敗しても先へ進む。残った分は次に開いた時に出る）
   async function srDismissOlder(r) {
+    inboxSeq++;
     for (const o of srOlderPending(r).filter((x) => srTime(x) <= srTime(r))) { try { await Store.setSelfReportStatus(o.id, 'dismissed'); } catch (e) { /* 次に開いた時にまた出る */ } }
   }
   function bindReports() {
@@ -2109,17 +2160,20 @@
   $('#scrim').addEventListener('click', () => setDrawer(false));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) setDrawer(false); });
   // 休暇申請・自己申告は、開くたびに読み直す（名鑑を開いたままだと、あとから来た申請が出なかった・2026-12-19）
-  let inboxAt = 0; let inboxBusy = false;
+  let inboxAt = 0; let inboxBusy = false; let inboxSeq = 0;
   async function refreshInbox() {
     if (inboxBusy || !ME || ME.role !== 'admin' || Date.now() - inboxAt < 15000) return;
     inboxBusy = true;
     try {
       const sig = () => JSON.stringify([leaves.map((r) => [r.id, r.status]), reports.map((r) => [r.id, r.status])]);
       const before = sig();
+      const seq = inboxSeq;
       const got = await Promise.all([Store.listLeave(), Store.listSelfReports()]);
-      leaves = got[0]; reports = got[1]; inboxAt = Date.now();
-      if (sig() !== before) { updateBadge(); const pg = curHash().split('/')[0]; if (pg === 'leaves' || pg === 'reports') route(); }
-    } catch (e) { /* 読めない時は今の表示のまま */ } finally { inboxBusy = false; }
+      if (seq !== inboxSeq) return;   // 読んでいる間に承認や反映をした → 古い結果なので使わない
+      leaves = got[0]; reports = got[1]; inboxAt = Date.now(); const wasErr = inboxErr; inboxErr = false; document.querySelectorAll('[data-inboxerr]').forEach((el) => el.remove());
+      const typing = [...document.querySelectorAll('[data-note]')].some((el) => el.value.trim());   // メモを書いている途中なら、画面は描き直さない
+      if (sig() !== before || wasErr) { updateBadge(); const pg = curHash().split('/')[0]; if ((pg === 'leaves' || pg === 'reports') && !typing) route(); }
+    } catch (e) { if (!inboxErr) { inboxErr = true; const pg = curHash().split('/')[0]; if (pg === 'leaves' || pg === 'reports') { const box = $('#view .page-head'); if (box) box.insertAdjacentHTML('afterend', inboxErrBox()); } } } finally { inboxBusy = false; }
   }
   function route() {
     const h = curHash();
@@ -2200,15 +2254,22 @@
     e.preventDefault();
     const err = $('#loginErr'); err.hidden = true;
     try { await enter(await Store.signIn($('#loginId').value, $('#loginPw').value), 'login'); }
-    catch (x) { err.textContent = x.code === 'BAD_LOGIN' ? StaffScreen.loginFailedText() : (x.message || StaffScreen.loginFailedText()); err.hidden = false; }
+    catch (x) { err.textContent = x.code === 'NETWORK' ? StaffScreen.Tplain('load_error') : x.code === 'BAD_LOGIN' ? StaffScreen.loginFailedText() : (x.message || StaffScreen.loginFailedText()); err.hidden = false; }
   });
   document.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', async () => enter(await Store.demoSignIn(b.dataset.demo))));
   $('#logoutBtn').addEventListener('click', signOut);
 
   (async () => {
-    let me = null;
-    try { me = await Store.currentUser(); } catch (e) { me = null; }
+    let me = null; let net = false;
+    try { me = await Store.currentUser(); } catch (e) { me = null; net = e.code === 'NETWORK'; }
+    // ログインは残っているのに電波で読めなかった時は、ログイン画面ではなく「もう一度」を出す
+    const showNet = async () => {
+      await StaffScreen.loadKm();
+      document.body.innerHTML = `<div class="login"><div class="login-card"><p class="login-err">${StaffScreen.T('load_error')}</p><button type="button" class="btn btn-gold btn-block" id="netRetry" style="margin-top:12px">${StaffScreen.T('retry')}</button></div></div>`;
+      $('#netRetry').addEventListener('click', () => window.location.reload());
+    };
     if (Store.configError) { document.body.innerHTML = `<div class="login"><div class="login-card"><p class="login-err">${esc(Store.configError)}</p></div></div>`; return; }
-    if (me) { try { await enter(me, 'open'); } catch (e) { showLogin(); } } else showLogin();
+    if (net) { await showNet(); return; }
+    if (me) { try { await enter(me, 'open'); } catch (e) { await showNet(); } } else showLogin();
   })();
 })();

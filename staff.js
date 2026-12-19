@@ -21,6 +21,12 @@
     admin_note: 'Note from the Japan team', urgent_tip: 'If it is urgent, please also tell your leader on Telegram.',
     login_help: 'If you cannot sign in, or you signed out, please ask Mr. Suzuki.', signout_confirm: 'Sign out? To sign in again, you need to ask Mr. Suzuki.',
     signout: 'Sign out', signin: 'Sign in', login_id: 'Login ID', password: 'Password', login_failed: 'Login failed. Check your ID and password.',
+    load_error: 'Could not load your information. Please check your internet and try again.', retry: 'Try again',
+    send_error: 'It may not have been sent. Please check your internet and press "{btn}" again.',
+    dup_leave: 'You already have a request for the day you chose. Please check "Your requests" below.',
+    range_limit: 'One request can be up to 60 days, within one year from today.',
+    cancel_error: 'Could not cancel. Please check the latest status below and try again.',
+    approved_tip: 'To cancel an approved day off, please tell your leader.', loading_wait: 'Sending… please wait.',
     // 自分のこと
     tab_leave: 'Day off', tab_me: 'About me', me_title: 'Tell us about yourself',
     me_lead: 'Fill in what you can, when you have time. You can send it again later.',
@@ -64,6 +70,12 @@
     st_rejected: '承認されませんでした', st_cancelled: '取り消し', cancel_req: 'この申請を取り消す', days: '{n}日',
     admin_note: '日本チームからのメモ', urgent_tip: '急ぐときは、Telegram でリーダーにも伝えてください。',
     signout: 'ログアウト',
+    load_error: '読み込めませんでした。インターネットを確かめて、もう一度お試しください。', retry: 'もう一度',
+    send_error: '送れていないかもしれません。インターネットを確かめて、「{btn}」をもう一度押してください。',
+    dup_leave: '選んだ日の申請はもう出ています。下の「あなたの申請」を見てください。',
+    range_limit: '1回の申請は60日まで、今日から1年以内の日にしてください。',
+    cancel_error: '取り消せませんでした。下の今の状態を見て、もう一度お試しください。',
+    approved_tip: '承認された休みを取り消したいときは、リーダーに伝えてください。', loading_wait: '送っています。お待ちください。',
     tab_leave: '休みの申請', tab_me: '自分のこと', me_title: 'あなたのことを教えてください',
     me_lead: '時間のあるときに、分かるところだけ入れてください。あとでまた送れます。',
     f_name_km: 'クメール語での名前', f_name_en: '英語での名前（IDカードと同じ）', f_birthday: '生年月日',
@@ -108,6 +120,8 @@
   function bindLangSwitch(root, rerender) {
     root.querySelectorAll('[data-lang-set]').forEach((b) => b.addEventListener('click', () => { setLang(b.dataset.langSet); rerender(); }));
   }
+  // 送った日（見ている端末の日付で）
+  const localDay = (iso) => { const x = new Date(iso); return isNaN(x) ? String(iso || '').slice(0, 10) : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   const KINDS = ['dayoff', 'sick', 'family', 'other'];
   const PARTS = ['full', 'am', 'pm'];   // 1日休み／午前休／午後休（2026-12-19）。午前休・午後休は1日だけ
   const RELS = ['wife', 'husband', 'son', 'daughter', 'father', 'mother', 'brother_older', 'sister_older', 'brother_younger', 'sister_younger', 'grand', 'other'];
@@ -189,10 +203,22 @@
       ${rows === null ? `<p class="s-msg">${T('guide_error')}</p>` : rows.length ? rows.map(tile).join('') : `<p class="s-tip">${T('guide_empty')}</p>`}</section>`;
   }
 
+  // 読めなかった時の画面。「まだ申請はありません」と出すと、出していないと思ってもう一度申請してしまう（2026-12-19）
+  //   sent=true は「送信はできたが、そのあとの一覧が読めなかった」時
+  function renderLoadError(root, again, sentKey) {
+    root.innerHTML = `<section class="card card-pad">${sentKey ? `<p class="s-msg ok">${T(sentKey)}</p>` : ''}
+      <p class="s-msg">${T('load_error')}</p><button type="button" class="btn btn-gold btn-block" data-retry style="margin-top:10px">${T('retry')}</button></section>`;
+    root.querySelector('[data-retry]').addEventListener('click', (e) => { e.currentTarget.disabled = true; again(); });
+  }
+  // 同じ日の申請がもう出ているか（午前休と午後休を1つずつ、は出せる。DB 側の決まり leave_on_insert と同じ）
+  const isHalf = (p) => p === 'am' || p === 'pm';
+  const overlaps = (r, q) => (r.status === 'pending' || r.status === 'approved') && r.start_date <= q.end_date && r.end_date >= q.start_date
+    && !(isHalf(r.part) && isHalf(q.part) && r.part !== q.part);
+
   // ① 休みの申請
-  async function renderLeave(me, root) {
+  async function renderLeave(me, root, sentKey) {
     let list = [];
-    try { list = await Store.listLeave(me.staffId); } catch (e) { list = []; }
+    try { list = await Store.listLeave(me.staffId); } catch (e) { renderLoadError(root, () => renderLeave(me, root), sentKey); return; }
     const today = new Date(); const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     root.innerHTML = `
         <section class="card card-pad">
@@ -226,6 +252,7 @@
               ${r.reason ? `<div class="s-req-sub">${esc(r.reason)}</div>` : ''}
               ${r.admin_note ? `<div class="s-note"><span class="t-stack">${T('admin_note')}</span>${esc(r.admin_note)}</div>` : ''}
               ${r.status === 'pending' ? `<button class="btn btn-sm" data-cancel="${esc(r.id)}">${T('cancel_req')}</button>` : ''}
+              ${r.status === 'approved' && r.end_date >= ymd(today) ? `<div class="s-req-sub">${T('approved_tip')}</div>` : ''}
             </div>`).join('') : `<p class="empty t-stack">${T('none_yet')}</p>`}
         </section>`;
     // 承認待ちで、出してから24時間以内の申請は、管理グループへの知らせがまだなら送り直す（電波が悪くて届かなかった時のため）
@@ -233,8 +260,10 @@
     root.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm(Tplain('cancel_req') + '?')) return;
       const id = isNaN(+b.dataset.cancel) ? b.dataset.cancel : +b.dataset.cancel;
-      try { await Store.updateLeave(id, { status: 'cancelled' }); } catch (e) { alert(e.message); }
-      renderLeave(me, root);
+      b.disabled = true; let ng = false;
+      try { await Store.updateLeave(id, { status: 'cancelled' }); } catch (e) { ng = true; }
+      await renderLeave(me, root);
+      const m = root.querySelector('#lMsg'); if (ng && m) { m.innerHTML = T('cancel_error'); m.hidden = false; m.scrollIntoView({ block: 'center' }); }
     }));
     // 午前休・午後休は1日だけ: 終了日を開始日にそろえて、選べなくする
     const partOf = () => { const v = (root.querySelector('input[name=lPart]:checked') || {}).value; return PARTS.indexOf(v) !== -1 ? v : 'full'; };
@@ -247,18 +276,34 @@
       const msg = root.querySelector('#lMsg');
       const part = partOf();
       const from = root.querySelector('#lFrom').value; const to = part !== 'full' ? from : (root.querySelector('#lTo').value || from);
-      const show = (key) => { msg.innerHTML = T(key); msg.hidden = false; };
+      const show = (key, vars) => { msg.classList.remove('ok'); msg.innerHTML = T(key, vars); msg.hidden = false; };
       if (!from) return show('need_dates');
       if (to < from) return show('bad_range');
       const kind = (root.querySelector('input[name=lKind]:checked') || {}).value || 'dayoff';
+      const req = { staff_id: me.staffId, start_date: from, end_date: to, kind, part, reason: root.querySelector('#lReason').value.trim() };
+      const limit = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 364);
+      if (days(from, to) > 60 || from > ymd(limit)) return show('range_limit');
+      if (list.some((r) => overlaps(r, req))) return show('dup_leave');
       const btn = root.querySelector('#leaveForm button[type=submit]');
       if (btn.disabled) return; btn.disabled = true; // 二重送信を防ぐ
+      show('loading_wait');
       try {
-        const newId = await Store.createLeave({ staff_id: me.staffId, start_date: from, end_date: to, kind, part, reason: root.querySelector('#lReason').value.trim() });
+        const newId = await Store.createLeave(req);
         leaveNotify(newId);   // 管理グループへ知らせる（待たない。届かなかった分は、次にこの画面を開いた時にもう一度）
-        await renderLeave(me, root);
-        const m2 = root.querySelector('#lMsg'); m2.innerHTML = T('sent_ok'); m2.hidden = false; m2.classList.add('ok');
-      } catch (err) { msg.textContent = err.message; msg.hidden = false; btn.disabled = false; }
+      } catch (err) {
+        const why = String((err && err.message) || '');
+        // 届いたのに返事だけ切れた時がある → 一覧を読み直して、入っていれば送れたことにする
+        let now = null; try { now = await Store.listLeave(me.staffId); } catch (e2) { now = null; }
+        const got = now && now.find((r) => r.status === 'pending' && r.start_date === from && r.end_date === to && r.kind === kind && (r.part || 'full') === part && (r.reason || '') === req.reason && !list.some((x) => String(x.id) === String(r.id)));
+        if (!got) {
+          if (now) list = now;
+          btn.disabled = false;
+          return show(/overlapping/.test(why) ? 'dup_leave' : /invalid date range|check constraint/.test(why) ? 'range_limit' : 'send_error', { btn: Tplain('send') });
+        }
+        leaveNotify(got.id);
+      }
+      await renderLeave(me, root, 'sent_ok');
+      const m2 = root.querySelector('#lMsg'); if (m2) { m2.innerHTML = T('sent_ok'); m2.hidden = false; m2.classList.add('ok'); }
     });
   }
 
@@ -293,9 +338,9 @@
 
   // ② 自分のこと（前回送った内容があれば、それを入れた状態で開く）
   let meDraft = null;
-  async function renderMe(me, root) {
+  async function renderMe(me, root, sentKey) {
     let reports = [];
-    try { reports = await Store.listSelfReports(me.staffId); } catch (e) { reports = []; }
+    try { reports = await Store.listSelfReports(me.staffId); } catch (e) { renderLoadError(root, () => renderMe(me, root), sentKey); return; }   // 書きかけ（meDraft）は残す
     const last = reports[0];
     if (!meDraft) meDraft = JSON.parse(JSON.stringify((last && last.data) || {}));
     const d = meDraft; d.family = d.family || []; d.emergency = d.emergency || {};
@@ -305,7 +350,7 @@
       <section class="card card-pad">
         <h2 class="card-title"><span class="mark"></span>${T('me_title')}</h2>
         <p class="s-tip" style="margin:-4px 0 12px">${T('me_lead')}</p>
-        ${last ? `<p class="s-last">${T('me_last', { date: esc(String(last.created_at).slice(0, 10)) })} ・ <b>${T('me_st_' + last.status)}</b></p>` : ''}
+        ${last ? `<p class="s-last">${T('me_last', { date: localDay(last.created_at) })} ・ <b>${T('me_st_' + last.status)}</b></p>` : ''}
         <form id="meForm" autocomplete="off">
           ${txt('f_name_km', 'nameKm')}
           ${txt('f_name_en', 'nameEn')}
@@ -382,11 +427,17 @@
       if (last && last.status !== 'dismissed' && sameReport(last.data, clean)) {
         btn.disabled = false; msg.innerHTML = T('me_sent'); msg.hidden = false; msg.classList.add('ok'); return;
       }
-      try {
-        await Store.createSelfReport(me.staffId, clean);
-        meDraft = null; await renderMe(me, root);
-        const m2 = root.querySelector('#meMsg'); m2.innerHTML = T('me_sent'); m2.hidden = false; m2.classList.add('ok');
-      } catch (err) { msg.textContent = err.message; msg.hidden = false; btn.disabled = false; }
+      msg.classList.remove('ok'); msg.innerHTML = T('loading_wait'); msg.hidden = false;
+      try { await Store.createSelfReport(me.staffId, clean); } catch (err) {
+        // 届いたのに返事だけ切れた時がある → 読み直して、新しい申告が入っていれば送れたことにする
+        let now = null; try { now = await Store.listSelfReports(me.staffId); } catch (e2) { now = null; }
+        const top = now && now[0];
+        if (!(top && top.status === 'pending' && (!last || String(top.id) !== String(last.id)) && sameReport(top.data, clean))) {
+          msg.innerHTML = T('send_error', { btn: Tplain('send_me') }); btn.disabled = false; return;
+        }
+      }
+      meDraft = null; await renderMe(me, root, 'me_sent');
+      const m2 = root.querySelector('#meMsg'); if (m2) { m2.innerHTML = T('me_sent'); m2.hidden = false; m2.classList.add('ok'); }
     });
   }
 
