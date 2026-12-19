@@ -171,10 +171,24 @@
       if (!cloud) {
         const all = lsGet(LS.leave, window.SAMPLE_LEAVE ? clone(window.SAMPLE_LEAVE) : []);
         all.push({ ...req, id: Date.now(), status: 'pending', admin_note: '', created_at: new Date().toISOString() });
-        lsSet(LS.leave, all); return;
+        lsSet(LS.leave, all); return null;
       }
-      const { error } = await sb.from('leave_requests').insert(req);
+      const { data, error } = await sb.from('leave_requests').insert(req).select('id');
       if (error) fail(error);
+      return data && data[0] ? data[0].id : null;   // 管理グループへの知らせ（notifyLeave）に使う番号
+    },
+    // 休暇申請を管理グループ（Telegram）へ知らせる（2026-12-19）。窓口（v7-operations）が通行証を確かめ、申請の行を読み直して送る。
+    // 同じ申請は窓口側で2回送らない。失敗しても申請は保存済みなので、ここでは何も投げない（true=送れた／送り済み）
+    async notifyLeave(id) {
+      try {
+        if (!cloud || !cfg.opsUrl || id === null || id === undefined) return false;
+        const { data } = await sb.auth.getSession();
+        if (!data || !data.session) return false;
+        const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'leave_notify', id: id, token: data.session.access_token, apikey: cfg.supabaseAnonKey }) });
+        const j = await res.json();
+        return !!(j && j.ok);
+      } catch (e) { return false; }
     },
     async updateLeave(id, patch) {
       if (!cloud) {

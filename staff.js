@@ -222,6 +222,8 @@
               ${r.status === 'pending' ? `<button class="btn btn-sm" data-cancel="${esc(r.id)}">${T('cancel_req')}</button>` : ''}
             </div>`).join('') : `<p class="empty t-stack">${T('none_yet')}</p>`}
         </section>`;
+    // 承認待ちで、出してから24時間以内の申請は、管理グループへの知らせがまだなら送り直す（電波が悪くて届かなかった時のため）
+    list.filter((r) => r.status === 'pending' && r.created_at && Date.now() - Date.parse(r.created_at) < 24 * 3600 * 1000).slice(0, 3).forEach((r) => leaveNotify(r.id));
     root.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm(Tplain('cancel_req') + '?')) return;
       const id = isNaN(+b.dataset.cancel) ? b.dataset.cancel : +b.dataset.cancel;
@@ -239,11 +241,31 @@
       const btn = root.querySelector('#leaveForm button[type=submit]');
       if (btn.disabled) return; btn.disabled = true; // 二重送信を防ぐ
       try {
-        await Store.createLeave({ staff_id: me.staffId, start_date: from, end_date: to, kind, reason: root.querySelector('#lReason').value.trim() });
+        const newId = await Store.createLeave({ staff_id: me.staffId, start_date: from, end_date: to, kind, reason: root.querySelector('#lReason').value.trim() });
+        leaveNotify(newId);   // 管理グループへ知らせる（待たない。届かなかった分は、次にこの画面を開いた時にもう一度）
         await renderLeave(me, root);
         const m2 = root.querySelector('#lMsg'); m2.innerHTML = T('sent_ok'); m2.hidden = false; m2.classList.add('ok');
       } catch (err) { msg.textContent = err.message; msg.hidden = false; btn.disabled = false; }
     });
+  }
+
+  // 休暇申請を管理グループへ知らせる。届いた番号は端末に覚えて、同じ申請で何度も窓口を呼ばない
+  const LEAVE_NOTIFIED_KEY = 'smStaff.leaveNotified.v1';
+  const leaveNotifying = new Set();
+  function leaveNotify(id) {
+    if (id === null || id === undefined) return;
+    const key = String(id);
+    let done = [];
+    try { done = JSON.parse(localStorage.getItem(LEAVE_NOTIFIED_KEY) || '[]'); } catch (e) { done = []; }
+    if (!Array.isArray(done)) done = [];
+    if (done.indexOf(key) !== -1 || leaveNotifying.has(key)) return;
+    leaveNotifying.add(key);
+    Store.notifyLeave(id).then((ok) => {
+      leaveNotifying.delete(key);
+      if (!ok) return;
+      done.push(key);
+      try { localStorage.setItem(LEAVE_NOTIFIED_KEY, JSON.stringify(done.slice(-30))); } catch (e) { /* 覚えられなくても動く */ }
+    }).catch(() => { leaveNotifying.delete(key); });
   }
 
   // 2つの申告の中身が同じか（項目の並び順・空の項目・家族の空行のちがいは無視する）
