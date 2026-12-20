@@ -289,8 +289,10 @@ dl.kv dt:first-of-type,dl.kv dd:first-of-type{border-top:0;}
 .ai-ask input{flex:1;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;min-width:0;}
 
 /* ---------- 休暇申請（管理者） ---------- */
-.leave-row{display:grid;grid-template-columns:200px 1fr auto;gap:14px;align-items:center;}
+.leave-row{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:14px;align-items:center;}
 .leave-who{display:flex;align-items:center;gap:10px;}
+/* 理由・メモは省略せず、枠の中で折り返して全文を見せる（.lr-sub は1行で切る指定なので、ここだけ外す） */
+.leave-body .lr-sub{white-space:pre-line;overflow-wrap:anywhere;line-height:1.6;}
 .leave-act{display:flex;gap:6px;align-items:center;}
 .leave-act input{border:1px solid var(--line-2);border-radius:8px;padding:6px 8px;width:240px;}
 
@@ -377,10 +379,15 @@ iframe.map{width:100%;height:220px;border:0;border-radius:10px;background:var(--
 }
 
 /* ---------- 画面幅 ---------- */
+/* 窓が狭めのPC: 承認などのボタンを下の段へ回し、理由の欄が細くならないようにする */
+@media (min-width:1101px) and (max-width:1400px){
+  .leave-row{grid-template-columns:200px minmax(0,1fr);}
+  .leave-act{grid-column:2;}
+}
 @media (max-width:1100px){
   .stats{grid-template-columns:repeat(2,minmax(0,1fr));}
   .home-grid,.two-col,.settings-grid,.ai-cols{grid-template-columns:1fr;}
-  .leave-row{grid-template-columns:1fr;}
+  .leave-row{grid-template-columns:minmax(0,1fr);}
   .leave-act{flex-wrap:wrap;}
   .leave-act input{width:100%;}
   .months{grid-template-columns:repeat(3,minmax(0,1fr));}
