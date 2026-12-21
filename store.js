@@ -97,7 +97,7 @@
     { section: '数字（デモ・架空）', title: '数字がまだ無いタイル', note: 'ひとことがそのまま出る', url: '#/portal', icon: '🗒', metric: 'none_yet' },
   ];
   // デモ用: 現場スタッフの「使い方」（行き先は見本のアドレス）
-  const DEMO_GUIDES = [['fieldjob', '🚗'], ['field', '🕘'], ['osouji', '🧹'], ['nihongo', '📚'], ['nyumon', '🎓'], ['dojo', '🥋'], ['staff', '👤'], ['map', '🗺️']]
+  const DEMO_GUIDES = [['fieldjob', '🚗'], ['field', '🕘'], ['scout', '🏪'], ['osouji', '🧹'], ['nihongo', '📚'], ['nyumon', '🎓'], ['dojo', '🥋'], ['staff', '👤'], ['map', '🗺️']]
     .map(([k, icon]) => ({ title: k, note: '', url: 'https://example.com/' + k, icon, metric: 'guide_' + k }));
   // デモ用の架空の数字（本番では v7-operations の窓口 portal_tiles が返す）
   const DEMO_TILES = { ok: true, at: '12:00', tiles: { pay_wait: { v: '123$・5台', s: '1/2 から・2社' }, week_sales: { v: '今週 45$・2台', s: '先週 67$・3台' } } };
