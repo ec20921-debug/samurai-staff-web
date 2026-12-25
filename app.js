@@ -122,6 +122,8 @@
   let staff = [];
   let leaves = []; // 休暇申請（管理者は全員分）
   const isValidPerson = (p) => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.nameEn === 'string';
+  // 発信の画面だけが読めなかった時も、ログインとログアウトは止めない
+  const SnsBoard = window.SnsBoard || { reset() {}, render(v) { v.innerHTML = '<div class="page-head"><h1 class="page-title">発信</h1></div><p class="empty">この画面を読み込めませんでした。ページを開き直してください。</p>'; } };
   const CLOUD = window.Store.mode === 'cloud';
   // AI は人が増えてから入れる（2026-11-07 Daisuke）。本番では config.js の aiEnabled: true で出す。デモでは見た目を確かめられるよう出す
   const AI_ON = !CLOUD || !!(window.STAFF_APP_CONFIG || {}).aiEnabled;
@@ -2167,16 +2169,16 @@
 
   // ---------- ルーター ----------
   // 経営・メンバーはホームと在庫だけ（名鑑の画面には入れない。データも RLS で読めない）
-  // 訪問・提携先は、全部と経営だけ（窓口も同じ守り）
+  // 訪問・提携先と発信は、全部と経営だけ（窓口・表も同じ守り）
   const OPEN_PAGES = ['portal', 'inventory'];
-  const canOpen = (page) => OPEN_PAGES.includes(page) || (page === 'partners' && ME.role === 'exec');
+  const canOpen = (page) => OPEN_PAGES.includes(page) || ((page === 'partners' || page === 'sns') && ME.role === 'exec');
   function curHash() {
     const h = location.hash.replace(/^#\/?/, '') || 'portal';
     return (ME && ME.role !== 'admin' && !canOpen(h.split('/')[0])) ? 'portal' : h;
   }
   const curPage = () => curHash().split('/')[0];
   const PAGE_TITLE = { portal: 'ホーム', home: '名鑑のまとめ', staff: 'スタッフ', edit: 'カルテの編集', interview: '面談', leaves: '休暇申請', reports: '自己申告',
-    devices: '会社の端末', birthdays: '誕生日', access: '使った記録', feedback: '要望ボックス', settings: 'データと設定', inventory: '在庫', partners: '訪問・提携先' };
+    devices: '会社の端末', birthdays: '誕生日', access: '使った記録', feedback: '要望ボックス', settings: 'データと設定', inventory: '在庫', partners: '訪問・提携先', sns: '発信' };
   // スマホ: メニュー（左の帯）を引き出しとして開け閉めする
   function setDrawer(open) {
     document.body.classList.toggle('drawer-open', open);
@@ -2229,6 +2231,7 @@
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else if (page === 'feedback') { FeedbackBox.render(view, () => curPage() === 'feedback'); } // 要望ボックス（管理者だけ・2026-12-09）
     else if (page === 'inventory') { view.innerHTML = viewInventory(); bindInventory(); }
+    else if (page === 'sns') { SnsBoard.render(view, () => curPage() === 'sns'); } // 発信（Facebook リール・2026-12-25）
     else if (page === 'partners') { view.innerHTML = viewPartners(); bindPartners(); }
     else { view.innerHTML = viewHome(); }
     if (route._last !== h) { window.scrollTo(0, 0); route._last = h; }
@@ -2256,7 +2259,7 @@
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
     document.querySelectorAll('.nav-exec').forEach((a) => { a.hidden = me.role !== 'admin' && me.role !== 'exec'; });
-    portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear();
+    portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; SnsBoard.reset(); ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear();
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
@@ -2266,7 +2269,7 @@
   }
   async function signOut() {
     FeedbackChat.unmount(); FeedbackBox.reset(); setDrawer(false);
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; SnsBoard.reset(); ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
     ['alertBadge', 'invBadge', 'tbAlert', 'tbInv', 'tbLeave'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';

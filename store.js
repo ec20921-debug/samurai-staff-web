@@ -74,6 +74,16 @@
   ] };
   const DEMO_GAME = { at: '10:15', best: 6820, back: 41, n: { today: { people: 18, plays: 63, fresh: 9, shares: 4, follows: 6, books: 1 }, week: { people: 74, plays: 310, fresh: 52, shares: 19, follows: 23, books: 3 }, all: { people: 126, plays: 540, fresh: 126, shares: 31, follows: 38, books: 5 } },
     days: [['12/19', 8], ['12/20', 11], ['12/21', 9], ['12/22', 16], ['12/23', 21], ['12/24', 30], ['12/25', 18]].map(([d, n]) => ({ d, n })), src: [{ k: 'fb', n: 44 }, { k: 'direct', n: 21 }, { k: 'flyer', n: 9 }] };
+  // 発信（Facebook リール）の見本。題名も数字も架空
+  function demoSns() {
+    const D = 864e5, now = Date.now(), iso = (d, h) => { const t = new Date(now + d * D + 7 * 3600e3); return `${t.toISOString().slice(0, 10)}T${String(h).padStart(2, '0')}:00+07:00`; };
+    const T = ['車が主役の夜', '30秒で分かる洗車', '泡の海', '白い車・黒い車', '朝いちの1台', '雨あがり', 'ガラスの向こう', 'タイヤの足もと', '洗う前・洗った後', '街を走るバイク'], L = ['SOFT99・オレンジ', '漫画', '高級感', 'SOFT99・白黒', 'ポップ'];
+    const reels = Array.from({ length: 24 }, (_, i) => { const early = i > 9, direct = i % 4 === 3, plays = early && !direct ? 9 + (i * 7) % 17 : 120 + (i * 97) % 310; return { id: `demo${i}`, post: direct ? '' : `D${i}`, title: T[i % T.length], when: iso(-i - 1, i % 3 ? 18 : 8), kind: direct ? 'direct' : 'auto',
+      early: early && !direct, gone: i === 6, look: direct ? '' : L[i % L.length], plays, avg: 3.2 + (i * 13 % 40) / 10, len: 18, r3: null, follow: i % 5 ? 0 : 2, react: 4, link: 'https://www.facebook.com/', img: '' }; });
+    return { at: new Date(now).toISOString(), goal: 200, days: 45, early_note: '灰色は、比べられない前の時期の投稿です（見本）。', measured: iso(-2, 0).slice(0, 10), next_run: iso(5, 0).slice(0, 10), visible: { yes: 31, all: 31 }, days_ahead: 7,
+      followers: Array.from({ length: 12 }, (_, i) => ({ d: iso((i - 11) * 7 - 1, 0).slice(0, 10), n: 104 + i * 3 - (i % 4 === 2 ? 3 : 0) })), reels,
+      next: Array.from({ length: 7 }, (_, i) => ({ post: `N${i}`, title: T[(i + 3) % T.length], when: iso(i + 1, 18), look: L[i % L.length], img: '' })) };
+  }
   function demoToday(me) {
     const money = me.role === 'admin' || me.role === 'exec';
     const alerts = [];
@@ -338,6 +348,15 @@
       const j = await res.json();
       if (!j || !j.ok || !Array.isArray(j.items)) fail((j && j.error) || '読めませんでした');
       return j;
+    },
+
+    // ---------- 発信（Facebook リール）2026-12-25・supabase/sns_dashboard.sql ----------
+    // 表の RLS で、全部・経営だけが読める。書くのは社内の道具（毎日1回と金曜の測定のあと）
+    async snsBoard() {
+      if (!cloud) return demoSns();
+      const { data, error } = await sb.from('sns_dashboard').select('data').eq('id', 1).maybeSingle();
+      if (error) fail(error);
+      return data && data.data && Array.isArray(data.data.reels) ? data.data : null;
     },
 
     // ---------- 訪問・提携先の一覧 2026-12-17 ----------
