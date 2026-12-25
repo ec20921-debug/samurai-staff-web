@@ -118,12 +118,24 @@
   const Tplain = (key, vars) => fill(word(key), vars);
   const T = (key, vars) => `<span class="${LANG === 'km' ? 'km' : ''}">${esc(Tplain(key, vars))}</span>`;
   function setLang(l) { LANG = l; try { localStorage.setItem(LANG_KEY, l); } catch (e) { /* 無視 */ } document.documentElement.lang = l; }
-  const langSwitch = () => `<div class="lang-switch" role="group" aria-label="Language">${LANGS.map(([k, l]) => `<button type="button" data-lang-set="${k}" class="${LANG === k ? 'on' : ''} ${k === 'km' ? 'km' : ''}">${l}</button>`).join('')}</div>`;
+  const langSwitch = () => `<div class="seg lang-switch" role="group" aria-label="Language">${LANGS.map(([k, l]) => `<button type="button" data-lang-set="${k}" lang="${k}" aria-pressed="${LANG === k}" class="${LANG === k ? 'on' : ''} ${k === 'km' ? 'km' : ''}">${l}</button>`).join('')}</div>`;
   function bindLangSwitch(root, rerender) {
     root.querySelectorAll('[data-lang-set]').forEach((b) => b.addEventListener('click', () => { setLang(b.dataset.langSet); rerender(); }));
   }
   // 送った日（見ている端末の日付で）
   const localDay = (iso) => { const x = new Date(iso); return isNaN(x) ? String(iso || '').slice(0, 10) : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  // 日付の見せ方。英語と日本語はブラウザの決まった書き方、クメール語は月の名前を足さずに数字だけ（日/月/年）
+  const dayFmt = (l) => new Intl.DateTimeFormat(l === 'ja' ? 'ja-JP' : 'en-GB', { year: 'numeric', month: l === 'ja' ? 'long' : 'short', day: 'numeric' });
+  function fmtDay(a, b) {
+    const p = [a, b || a].map((v) => /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''));
+    if (!p[0] || !p[1]) return [a, b].filter(Boolean).join(' – ');
+    const num = (m) => `${+m[3]}/${+m[2]}/${m[1]}`, dt = (m) => new Date(+m[1], m[2] - 1, +m[3]);
+    if (LANG === 'km') return p[0][0] === p[1][0] ? num(p[0]) : `${num(p[0])} – ${num(p[1])}`;
+    const f = dayFmt(LANG), from = f.format(dt(p[0])), to = f.format(dt(p[1]));
+    if (from === to) return from;
+    if (LANG === 'ja') return `${from}〜${p[0][1] !== p[1][1] ? to : p[0][2] !== p[1][2] ? to.replace(/^.*年/, '') : to.replace(/^.*月/, '')}`; // 同じ年・同じ月は、くり返さない
+    return f.formatRange ? f.formatRange(dt(p[0]), dt(p[1])) : `${from} – ${to}`;
+  }
   const KINDS = ['dayoff', 'sick', 'family', 'other'];
   const PARTS = ['full', 'am', 'pm'];   // 1日休み／午前休／午後休（2026-12-19）。午前休・午後休は1日だけ
   const RELS = ['wife', 'husband', 'son', 'daughter', 'father', 'mother', 'brother_older', 'sister_older', 'brother_younger', 'sister_younger', 'grand', 'other'];
@@ -131,10 +143,10 @@
   const mapUrl = (loc) => loc && loc.lat != null ? `https://www.google.com/maps?q=${loc.lat},${loc.lng}` : (loc && loc.url) || '';
   function locBlock(key, titleKey, loc) {
     const u = mapUrl(loc);
-    return `<div class="s-loc"><span class="s-loc-t">${T(titleKey)} ${T('optional')}</span>
-      ${u ? `<p class="s-loc-ok">✓ ${T('loc_saved')} ・ <a href="${esc(u)}" target="_blank" rel="noopener">${T('loc_open')}</a> ・ <button type="button" class="link-btn" data-locclear="${key}">${T('loc_clear')}</button></p>` : ''}
-      <button type="button" class="btn btn-block" data-here="${key}">📍 ${T('btn_here')}</button>
-      <p class="s-tip" style="margin:4px 0 8px">${T('btn_here_tip')}</p>
+    return `<div class="s-loc"><h3 class="s-h3">${T(titleKey)} <small>${T('optional')}</small></h3>
+      ${u ? `<div class="s-loc-ok">${icon('checkc')}<b>${T('loc_saved')}</b><a class="s-lk" href="${esc(u)}" target="_blank" rel="noopener">${T('loc_open')}</a><button type="button" class="s-lk" data-locclear="${key}">${T('loc_clear')}</button></div>` : ''}
+      <button type="button" class="btn btn-block" data-here="${key}">${icon('pin')}${T('btn_here')}</button>
+      <p class="s-tip">${T('btn_here_tip')}</p>
       <label class="field"><span>${T('f_maplink')}</span><input data-loclink="${key}" value="${esc(loc && loc.url && loc.lat == null ? loc.url : '')}" placeholder="https://maps.app.goo.gl/..." inputmode="url"></label></div>`;
   }
   const PROVINCES = ['Phnom Penh', 'Kandal', 'Kampong Cham', 'Tbong Khmum', 'Takeo', 'Prey Veng', 'Svay Rieng', 'Kampong Speu',
@@ -164,25 +176,23 @@
   // ---------- 画面 ----------
   async function render(me, root, onSignOut) {
     if (!Object.keys(KM).length) await loadKm();
+    if (!root.firstElementChild) window.scrollTo(0, 0); // ログイン画面で下へ動かしたまま入っても、上から見せる
+    // 上＝黒い枠に印と言語／下＝メニュー3つ（広い画面では上の枠のすぐ下）／ログアウトはいちばん下
+    const tabs = [['leave', 'leave'], ['me', 'roster'], ['guide', 'play']];
     root.innerHTML = `
-      <div class="staff-wrap">
-        <header class="staff-head">
-          <img src="assets/logo-mark.jpg" alt="" class="brand-mark">
-          <div class="staff-hello">${T('hello', { name: me.displayName })}</div>
-          <button class="link-btn" id="sOut">${T('signout')}</button>
-        </header>
-        ${langSwitch()}
-        <div class="s-tabs">
-          <button type="button" data-stab="leave" class="${TAB === 'leave' ? 'on' : ''}">${T('tab_leave')}</button>
-          <button type="button" data-stab="me" class="${TAB === 'me' ? 'on' : ''}">${T('tab_me')}</button>
-          <button type="button" data-stab="guide" class="${TAB === 'guide' ? 'on' : ''}">${T('tab_guide')}</button>
-        </div>
-        <div id="sBody"></div>
+      <div class="s-page ${LANG === 'km' ? 'is-km' : ''}" lang="${LANG}">
+        <header class="s-top"><div><img src="assets/logo-mark.jpg" alt="">${langSwitch()}</div></header>
+        <nav class="s-tabs">${tabs.map(([k, ic]) => `<button type="button" data-stab="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(ic)}${T('tab_' + k)}</button>`).join('')}</nav>
+        <main class="staff-wrap">
+          <p class="staff-hello">${T('hello', { name: me.displayName })}</p>
+          <div id="sBody"></div>
+          <button type="button" class="s-out" id="sOut">${icon('logout')}${T('signout')}</button>
+        </main>
       </div>`;
     // 2026-12-09 Daisuke「ログインは一度入ったらそのままで。ログアウトしてしまったときは鈴木に聞いて」→ うっかり押しても出ないよう確かめる
     root.querySelector('#sOut').addEventListener('click', () => { if (window.confirm(Tplain('signout_confirm'))) onSignOut(); });
     bindLangSwitch(root, () => render(me, root, onSignOut));
-    root.querySelectorAll('[data-stab]').forEach((b) => b.addEventListener('click', () => { TAB = b.dataset.stab; render(me, root, onSignOut); }));
+    root.querySelectorAll('[data-stab]').forEach((b) => b.addEventListener('click', () => { TAB = b.dataset.stab; window.scrollTo(0, 0); render(me, root, onSignOut); }));
     const body = root.querySelector('#sBody');
     if (TAB === 'me') await renderMe(me, body); else if (TAB === 'guide') await renderGuide(body); else await renderLeave(me, body);
   }
@@ -196,20 +206,19 @@
       const k = String(r.metric || '').replace(/^guide_/, 'g_');
       const known = k in EN; // 合言葉を知らない新しい行は、表に書いた名前をそのまま出す
       return `<a class="s-guide" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">
-        <span class="s-guide-i">${esc(r.icon || '🎬')}</span>
+        <span class="s-guide-i">${icon(iconOf(r.icon || '🎬'))}</span>
         <span class="s-guide-t"><b>${known ? T(k) : esc(r.title)}</b><small>${known ? T(k + '_n') : esc(r.note || '')}</small></span>
-        <span class="s-guide-go">▶</span></a>`;
+        <span class="s-guide-go">${icon('out', 'go')}</span></a>`;
     };
-    root.innerHTML = `<section class="card card-pad"><h2 class="card-title"><span class="mark"></span><span class="t-stack">${T('guide_title')}</span></h2>
-      <p class="s-tip" style="margin:0 0 12px">${T('guide_lead')}</p>
-      ${rows === null ? `<p class="s-msg">${T('guide_error')}</p>` : rows.length ? rows.map(tile).join('') : `<p class="s-tip">${T('guide_empty')}</p>`}</section>`;
+    root.innerHTML = ui.pageHead(Tplain('guide_title'), Tplain('guide_lead'))
+      + (rows === null ? `<p class="s-msg">${T('guide_error')}</p>` : rows.length ? `<section class="card s-list">${rows.map(tile).join('')}</section>` : ui.empty('play', Tplain('guide_empty')));
   }
 
   // 読めなかった時の画面。「まだ申請はありません」と出すと、出していないと思ってもう一度申請してしまう（2026-12-19）
   //   sent=true は「送信はできたが、そのあとの一覧が読めなかった」時
   function renderLoadError(root, again, sentKey) {
-    root.innerHTML = `<section class="card card-pad">${sentKey ? `<p class="s-msg ok">${T(sentKey)}</p>` : ''}
-      <p class="s-msg">${T('load_error')}</p><button type="button" class="btn btn-gold btn-block" data-retry style="margin-top:10px">${T('retry')}</button></section>`;
+    root.innerHTML = `<section class="s-ng">${sentKey ? `<p class="s-msg ok">${T(sentKey)}</p>` : ''}
+      <p class="s-msg">${T('load_error')}</p><button type="button" class="btn btn-gold btn-block" data-retry>${T('retry')}</button></section>`;
     root.querySelector('[data-retry]').addEventListener('click', (e) => { e.currentTarget.disabled = true; again(); });
   }
   // 同じ日の申請がもう出ているか（午前休と午後休を1つずつ、は出せる。DB 側の決まり leave_on_insert と同じ）
@@ -222,41 +231,36 @@
     let list = [];
     try { list = await Store.listLeave(me.staffId); } catch (e) { renderLoadError(root, () => renderLeave(me, root), sentKey); return; }
     const today = new Date(); const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    root.innerHTML = `
+    const ST = { pending: 'badge-warn', approved: 'badge-ok' };
+    const pick = (name, prefix, keys) => `<div class="kind-btns ${keys.length === 3 ? 'three' : ''}">${keys.map((k, i) => `<label class="kind"><input type="radio" name="${name}" value="${k}" ${i === 0 ? 'checked' : ''}>${T(prefix + k)}</label>`).join('')}</div>`;
+    root.innerHTML = `${ui.pageHead(Tplain('request_title'))}
         <section class="card card-pad">
-          <h2 class="card-title"><span class="mark"></span><span class="t-stack">${T('request_title')}</span></h2>
           <form id="leaveForm" autocomplete="off">
             <div class="s-row">
-              <label class="field"><span class="t-stack">${T('from')}</span><input type="date" id="lFrom" min="${ymd(today)}"></label>
-              <label class="field"><span class="t-stack">${T('to')}</span><input type="date" id="lTo" min="${ymd(today)}"></label>
+              <label class="field"><span>${T('from')}</span><input type="date" id="lFrom" min="${ymd(today)}"></label>
+              <label class="field"><span>${T('to')}</span><input type="date" id="lTo" min="${ymd(today)}"></label>
             </div>
-            <div class="field"><span class="t-stack">${T('part')}</span>
-              <div class="kind-btns three">${PARTS.map((k, i) => `<label class="kind"><input type="radio" name="lPart" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('part_' + k)}</span></label>`).join('')}</div>
-            </div>
-            <div class="field"><span class="t-stack">${T('type')}</span>
-              <div class="kind-btns">${KINDS.map((k, i) => `<label class="kind"><input type="radio" name="lKind" value="${k}" ${i === 0 ? 'checked' : ''}><span class="t-stack">${T('type_' + k)}</span></label>`).join('')}</div>
-            </div>
-            <label class="field"><span class="t-stack">${T('reason')}</span><textarea id="lReason" maxlength="300"></textarea></label>
-            <p class="s-msg" id="lMsg" hidden></p>
-            <button class="btn btn-gold btn-block" type="submit"><span class="t-stack">${T('send')}</span></button>
-            <p class="s-tip t-stack">${T('urgent_tip')}</p>
+            <div class="field"><span>${T('part')}</span>${pick('lPart', 'part_', PARTS)}</div>
+            <div class="field"><span>${T('type')}</span>${pick('lKind', 'type_', KINDS)}</div>
+            <label class="field"><span>${T('reason')}</span><textarea id="lReason" maxlength="300"></textarea></label>
+            <p class="s-msg" id="lMsg" role="status" hidden></p>
+            <button class="btn btn-gold btn-block" type="submit">${T('send')}</button>
+            <p class="s-tip">${T('urgent_tip')}</p>
           </form>
         </section>
-        <section class="card card-pad" style="margin-top:14px">
-          <h2 class="card-title"><span class="mark"></span><span class="t-stack">${T('my_requests')}</span></h2>
-          ${list.length ? list.map((r) => `
+        <h2 class="s-h2">${T('my_requests')}</h2>
+        ${list.length ? `<section class="card s-list">${list.map((r) => `
             <div class="s-req st-${esc(r.status)}">
               <div class="s-req-top">
-                <b>${esc(r.start_date)}${r.end_date !== r.start_date ? ' – ' + esc(r.end_date) : ''}</b>
-                <span class="s-badge t-stack">${T('st_' + r.status)}</span>
+                <b>${esc(fmtDay(r.start_date, r.end_date))}</b>
+                <span class="badge ${ST[r.status] || 'badge-mute'}">${T('st_' + r.status)}</span>
               </div>
-              <div class="s-req-sub">${T('type_' + r.kind)} ・ ${r.part === 'am' || r.part === 'pm' ? T('part_' + r.part) : T('days', { n: days(r.start_date, r.end_date) })}</div>
+              <div class="s-req-sub">${T('type_' + r.kind)} ・ ${r.part === 'am' || r.part === 'pm' ? T('part_' + r.part) : T('days', { n: days(r.start_date, r.end_date) }).replace('>1 days<', '>1 day<')}</div>
               ${r.reason ? `<div class="s-req-sub">${esc(r.reason)}</div>` : ''}
-              ${r.admin_note ? `<div class="s-note"><span class="t-stack">${T('admin_note')}</span>${esc(r.admin_note)}</div>` : ''}
-              ${r.status === 'pending' ? `<button class="btn btn-sm" data-cancel="${esc(r.id)}">${T('cancel_req')}</button>` : ''}
+              ${r.admin_note ? `<div class="s-note"><small>${T('admin_note')}</small>${esc(r.admin_note)}</div>` : ''}
+              ${r.status === 'pending' ? `<button type="button" class="btn btn-sm" data-cancel="${esc(r.id)}">${T('cancel_req')}</button>` : ''}
               ${r.status === 'approved' && r.end_date >= ymd(today) ? `<div class="s-req-sub">${T('approved_tip')}</div>` : ''}
-            </div>`).join('') : `<p class="empty t-stack">${T('none_yet')}</p>`}
-        </section>`;
+            </div>`).join('')}</section>` : ui.empty('leave', Tplain('none_yet'))}`;
     // 承認待ちで、出してから24時間以内の申請は、管理グループへの知らせがまだなら送り直す（電波が悪くて届かなかった時のため）
     list.filter((r) => r.status === 'pending' && r.created_at && Date.now() - Date.parse(r.created_at) < 24 * 3600 * 1000).slice(0, 3).forEach((r) => leaveNotify(r.id));
     root.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
@@ -339,57 +343,68 @@
   function sameReport(a, b) { return reportKey(a || {}) === reportKey(b || {}); }
 
   // ② 自分のこと（前回送った内容があれば、それを入れた状態で開く）
-  let meDraft = null;
+  let meDraft = null, meDraftOf = null; // だれの書きかけか
   async function renderMe(me, root, sentKey) {
     let reports = [];
     try { reports = await Store.listSelfReports(me.staffId); } catch (e) { renderLoadError(root, () => renderMe(me, root), sentKey); return; }   // 書きかけ（meDraft）は残す
+    if (!root.isConnected) return; // 読んでいる間に別のタブへ移った・ログアウトした
+    if (meDraftOf !== me.staffId) { meDraft = null; meDraftOf = me.staffId; }
     const last = reports[0];
     if (!meDraft) meDraft = JSON.parse(JSON.stringify((last && last.data) || {}));
     const d = meDraft; d.family = d.family || []; d.emergency = d.emergency || {};
+    const opt = `<small>${T('optional')}</small>`;
     const txt = (key, field, extra = '') => `<label class="field"><span>${T(key)} ${extra}</span><input data-f="${field}" value="${esc(d[field] || '')}" maxlength="200"></label>`;
-    const area = (key, field) => `<label class="field"><span>${T(key)} ${T('optional')}</span><textarea data-f="${field}" maxlength="500">${esc(d[field] || '')}</textarea></label>`;
-    root.innerHTML = `
-      <section class="card card-pad">
-        <h2 class="card-title"><span class="mark"></span>${T('me_title')}</h2>
-        <p class="s-tip" style="margin:-4px 0 12px">${T('me_lead')}</p>
-        ${last ? `<p class="s-last">${T('me_last', { date: localDay(last.created_at) })} ・ <b>${T('me_st_' + last.status)}</b></p>` : ''}
+    const area = (key, field) => `<label class="field"><span>${T(key)} ${opt}</span><textarea data-f="${field}" maxlength="500">${esc(d[field] || '')}</textarea></label>`;
+    root.innerHTML = `${ui.pageHead(Tplain('me_title'), Tplain('me_lead'))}
+        ${last ? `<p class="s-last">${last.status === 'pending' ? icon('clock') : icon('checkc', 'is-ok')}<span>${T('me_last', { date: fmtDay(localDay(last.created_at)) })} ・ <b>${T('me_st_' + last.status)}</b></span></p>` : ''}
         <form id="meForm" autocomplete="off">
-          ${txt('f_name_km', 'nameKm')}
-          ${txt('f_name_en', 'nameEn')}
-          <div class="field"><span>${T('f_birthday')}</span>${bdPick('me', d.birthday, 1950)}</div>
-          <label class="field"><span>${T('f_province')}</span><select data-f="birthplace"><option value="">—</option>${PROVINCES.map((p) => `<option ${d.birthplace === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
-          ${txt('f_hometown', 'hometown')}
-          ${txt('f_phone', 'phone', T('optional'))}
-          ${locBlock('homeLoc', 'f_home_loc', d.homeLoc)}
-          ${locBlock('villageLoc', 'f_village_loc', d.villageLoc)}
+          <section class="card card-pad">
+            ${txt('f_name_km', 'nameKm')}
+            ${txt('f_name_en', 'nameEn')}
+            <div class="field"><span>${T('f_birthday')}</span>${bdPick('me', d.birthday, 1950)}</div>
+            <label class="field"><span>${T('f_province')}</span><select data-f="birthplace"><option value="">—</option>${PROVINCES.map((p) => `<option ${d.birthplace === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+            ${txt('f_hometown', 'hometown')}
+            ${txt('f_phone', 'phone', opt)}
+          </section>
+          <section class="card s-list">
+            ${locBlock('homeLoc', 'f_home_loc', d.homeLoc)}
+            ${locBlock('villageLoc', 'f_village_loc', d.villageLoc)}
+          </section>
 
-          <h3 class="s-h3">${T('f_family')}</h3>
-          <p class="s-tip" style="margin:-4px 0 8px">${T('f_family_tip')}</p>
-          <div id="famRows">${d.family.map((f, i) => `
+          <h2 class="s-h2">${T('f_family')}</h2>
+          <p class="s-tip">${T('f_family_tip')}</p>
+          <section class="card s-list">
+            <div id="famRows">${d.family.map((f, i) => `
             <div class="s-fam">
-              <label class="field"><span>${T('f_relation')}</span><select data-fam="${i}" data-c="relation"><option value="">—</option>${RELS.map((r) => `<option value="${r}" ${f.relation === r ? 'selected' : ''}>${esc(Tplain('rel_' + r))}</option>`).join('')}</select></label>
-              <label class="field"><span>${T('f_fname')}</span><input data-fam="${i}" data-c="name" value="${esc(f.name || '')}" maxlength="100"></label>
-              <div class="field"><span>${T('f_birthday')} ${T('optional')}</span>${bdPick('fam' + i, f.birthday, 1930)}</div>
-              <label class="field"><span>${T('f_fnote')} ${T('optional')}</span><input data-fam="${i}" data-c="note" value="${esc(f.note || '')}" maxlength="100"></label>
-              <button type="button" class="btn btn-sm" data-famdel="${i}">${T('f_remove')}</button>
+              <div class="s-row">
+                <label class="field"><span>${T('f_relation')}</span><select data-fam="${i}" data-c="relation"><option value="">—</option>${RELS.map((r) => `<option value="${r}" ${f.relation === r ? 'selected' : ''}>${esc(Tplain('rel_' + r))}</option>`).join('')}</select></label>
+                <label class="field"><span>${T('f_fname')}</span><input data-fam="${i}" data-c="name" value="${esc(f.name || '')}" maxlength="100"></label>
+              </div>
+              <div class="field"><span>${T('f_birthday')} ${opt}</span>${bdPick('fam' + i, f.birthday, 1930)}</div>
+              <label class="field"><span>${T('f_fnote')} ${opt}</span><input data-fam="${i}" data-c="note" value="${esc(f.note || '')}" maxlength="100"></label>
+              <button type="button" class="s-lk" data-famdel="${i}">${icon('trash')}${T('f_remove')}</button>
             </div>`).join('')}</div>
-          <button type="button" class="btn btn-sm" id="famAdd">${T('f_add_family')}</button>
+            <div class="s-add"><button type="button" class="btn btn-block" id="famAdd">${T('f_add_family')}</button></div>
+          </section>
 
-          <h3 class="s-h3">${T('f_emergency')} ${T('optional')}</h3>
-          <div class="s-row">
-            <label class="field"><span>${T('f_em_name')}</span><input data-em="name" value="${esc(d.emergency.name || '')}" maxlength="100"></label>
-            <label class="field"><span>${T('f_em_rel')}</span><input data-em="relation" value="${esc(d.emergency.relation || '')}" maxlength="50"></label>
-          </div>
-          <label class="field"><span>${T('f_em_phone')}</span><input data-em="phone" value="${esc(d.emergency.phone || '')}" maxlength="50"></label>
+          <h2 class="s-h2">${T('f_emergency')} ${opt}</h2>
+          <section class="card card-pad">
+            <div class="s-row">
+              <label class="field"><span>${T('f_em_name')}</span><input data-em="name" value="${esc(d.emergency.name || '')}" maxlength="100"></label>
+              <label class="field"><span>${T('f_em_rel')}</span><input data-em="relation" value="${esc(d.emergency.relation || '')}" maxlength="50"></label>
+            </div>
+            <label class="field"><span>${T('f_em_phone')}</span><input data-em="phone" value="${esc(d.emergency.phone || '')}" maxlength="50"></label>
+          </section>
 
-          ${area('f_likes', 'likes')}
-          ${area('f_dream', 'dream')}
-          ${area('f_school', 'school')}
-          ${area('f_jobs', 'jobs')}
-          <p class="s-msg" id="meMsg" hidden></p>
+          <section class="card card-pad">
+            ${area('f_likes', 'likes')}
+            ${area('f_dream', 'dream')}
+            ${area('f_school', 'school')}
+            ${area('f_jobs', 'jobs')}
+          </section>
+          <p class="s-msg" id="meMsg" role="status" hidden></p>
           <button class="btn btn-gold btn-block" type="submit">${T('send_me')}</button>
-        </form>
-      </section>`;
+        </form>`;
 
     const form = root.querySelector('#meForm');
     // 入力をそのつど下書きに入れる（家族の行を足しても消えないように）
@@ -451,6 +466,14 @@
     const set = (sel, key) => { const el = root.querySelector(sel); if (el) { el.textContent = Tplain(key); el.classList.toggle('km', LANG === 'km'); } };
     set('#lblId', 'login_id'); set('#lblPw', 'password'); set('#loginSubmit', 'signin'); set('#loginHelp', 'login_help');
     bindLangSwitch(slot, () => renderLogin(root));
+    const body = root.querySelector('#loginBody'); body.lang = LANG; body.classList.toggle('is-km', LANG === 'km');
+    // パスワードを見る・隠す（目のボタン）。開いた時・送る時は、必ず隠した状態に戻す
+    const pw = root.querySelector('#loginPw'), eye = root.querySelector('#loginEye');
+    const show = (on) => { pw.type = on ? 'text' : 'password'; eye.innerHTML = icon(on ? 'eyeoff' : 'eye'); eye.setAttribute('aria-pressed', String(on)); };
+    eye.setAttribute('aria-label', Tplain('password'));
+    eye.onclick = () => { show(pw.type === 'password'); pw.focus(); };
+    root.querySelector('#loginForm').onsubmit = () => show(false);
+    show(false);
   }
   const loginFailedText = () => Tplain('login_failed');
   const reset = () => { meDraft = null; TAB = 'leave'; };

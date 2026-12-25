@@ -12,30 +12,40 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+Khmer:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261225d">
+<link rel="stylesheet" href="styles.css?v=20261226b">
 </head>
 <body>
+<!-- 読み終わるまでの表示（現場スタッフも見るので、ログイン画面と同じ英語） -->
+<p id="boot" role="status" style="margin:0;padding:40vh 16px 0;text-align:center;color:#6b6457">Loading…</p>
 
 <!-- ログイン（日本メンバーも現場スタッフも同じ入口。入ったあと画面が分かれる） -->
 <div id="login" class="login" hidden>
   <div class="login-card">
-    <img src="assets/logo-full.jpg" alt="SAMURAI MOTORS" class="login-logo">
-    <h1 class="login-title">スタッフ名鑑</h1>
-    <p class="login-sub">Staff Portal</p>
-    <div id="loginLang"></div>
-    <form id="loginForm" autocomplete="on">
-      <label class="field"><span id="lblId">Login ID</span><input id="loginId" autocomplete="username" autocapitalize="none" required></label>
-      <label class="field"><span id="lblPw">Password</span><input id="loginPw" type="password" autocomplete="current-password" required></label>
-      <p id="loginErr" class="login-err" hidden></p>
-      <button class="btn btn-gold btn-block" type="submit" id="loginSubmit">Sign in</button>
-    </form>
-    <p class="login-note" id="loginHelp"></p>
-    <div id="loginDemo" class="login-demo" hidden>
-      <button class="btn btn-block btn-dark" data-demo="admin">日本メンバーとして試す（デモ）</button>
-      <button class="btn btn-block btn-dark" data-demo="member">メンバー（日本側）として試す（デモ）</button>
-      <button class="btn btn-block btn-dark" data-demo="staff">現場スタッフとして試す（デモ）</button>
+    <div id="loginLang" class="login-lang"></div>
+    <div class="login-brand">
+      <img src="assets/logo-full.jpg" alt="SAMURAI MOTORS" class="login-logo">
+      <h1 class="login-title">スタッフ名鑑</h1>
+      <p class="login-sub">Staff Portal</p>
     </div>
-    <p class="login-note" id="loginNote"></p>
+    <div class="login-body" id="loginBody">
+      <form id="loginForm" autocomplete="on">
+        <label class="field"><span id="lblId">Login ID</span><input id="loginId" autocomplete="username" autocapitalize="none" required></label>
+        <div class="field"><label id="lblPw" for="loginPw">Password</label>
+          <span class="login-pw"><input id="loginPw" type="password" autocomplete="current-password" required><button type="button" id="loginEye" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg></button></span>
+        </div>
+        <p id="loginErr" class="login-err" role="alert" hidden></p>
+        <button class="btn btn-gold btn-block" type="submit" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="login-note" id="loginHelp"></p>
+      <p class="login-note" id="loginNote"></p>
+      <!-- 見本の時だけ出る入口（本番では出ない） -->
+      <details id="loginDemo" class="login-demo" hidden>
+        <summary>デモ<svg class="i" aria-hidden="true"><use href="#i-d"/></svg></summary>
+        <button class="btn btn-block" data-demo="admin">日本メンバーとして試す（デモ）</button>
+        <button class="btn btn-block" data-demo="member">メンバー（日本側）として試す（デモ）</button>
+        <button class="btn btn-block" data-demo="staff">現場スタッフとして試す（デモ）</button>
+      </details>
+    </div>
   </div>
 </div>
 
@@ -53,41 +63,42 @@
       </span>
     </a>
     <div class="biz">
-      <label for="bizSel">事業</label>
+      <label for="bizSel" class="vh">事業</label>
       <select id="bizSel">
         <option value="motors" selected>Samurai Motors</option>
         <option value="language" disabled>Samurai Language（準備中）</option>
       </select>
     </div>
+    <button type="button" class="side-find" data-find><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>さがす</span><kbd>/</kbd></button>
     <!-- メニュー（2026-12-09 作り直し）: 11個を同じ重さで並べていたのを、ホーム＋4つのまとまりに分けた -->
     <nav class="nav" id="nav" aria-label="メニュー">
-      <a href="#/portal" data-nav="portal" class="nav-home"><span class="ico">⌂</span>ホーム<span id="alertBadge" class="nav-badge" hidden></span></a>
+      <a href="#/portal" data-nav="portal" class="nav-home"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg><span>ホーム</span><span id="alertBadge" class="nav-badge" hidden></span></a>
       <div class="nav-group" data-group="staff">
         <p class="nav-label">スタッフ</p>
-        <a href="#/staff" data-nav="staff"><span class="ico">◉</span>スタッフ一覧</a>
-        <a href="#/home" data-nav="home"><span class="ico">◆</span>名鑑のまとめ</a>
-        <a href="#/birthdays" data-nav="birthdays"><span class="ico">✦</span>誕生日</a>
-        <a href="#/devices" data-nav="devices"><span class="ico">▢</span>会社の端末</a>
+        <a href="#/staff" data-nav="staff"><svg class="i" aria-hidden="true"><use href="#i-people"/></svg><span>スタッフ一覧</span></a>
+        <a href="#/home" data-nav="home"><svg class="i" aria-hidden="true"><use href="#i-roster"/></svg><span>名鑑のまとめ</span></a>
+        <a href="#/birthdays" data-nav="birthdays"><svg class="i" aria-hidden="true"><use href="#i-cake"/></svg><span>誕生日</span></a>
+        <a href="#/devices" data-nav="devices"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>会社の端末</span></a>
       </div>
       <div class="nav-group" data-group="requests">
         <p class="nav-label">申請・記録</p>
-        <a href="#/leaves" data-nav="leaves"><span class="ico">✉</span>休暇申請<span id="leaveBadge" class="nav-badge" hidden></span></a>
-        <a href="#/reports" data-nav="reports"><span class="ico">✎</span>自己申告<span id="srBadge" class="nav-badge" hidden></span></a>
-        <a href="#/access" data-nav="access"><span class="ico">⏱</span>使った記録</a>
+        <a href="#/leaves" data-nav="leaves"><svg class="i" aria-hidden="true"><use href="#i-leave"/></svg><span>休暇申請</span><span id="leaveBadge" class="nav-badge" hidden></span></a>
+        <a href="#/reports" data-nav="reports"><svg class="i" aria-hidden="true"><use href="#i-pencil"/></svg><span>自己申告</span><span id="srBadge" class="nav-badge" hidden></span></a>
+        <a href="#/access" data-nav="access"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>使った記録</span></a>
       </div>
       <div class="nav-group" data-group="field">
         <p class="nav-label">現場</p>
-        <a href="#/inventory" data-nav="inventory"><span class="ico">▤</span>在庫<span id="invBadge" class="nav-badge" hidden></span></a>
+        <a href="#/inventory" data-nav="inventory"><svg class="i" aria-hidden="true"><use href="#i-box"/></svg><span>在庫</span><span id="invBadge" class="nav-badge" hidden></span></a>
       </div>
       <div class="nav-group nav-exec" data-group="sales">
         <p class="nav-label">営業</p>
-        <a href="#/partners" data-nav="partners"><span class="ico">◎</span>訪問・提携先</a>
-        <a href="#/sns" data-nav="sns"><span class="ico">▶</span>発信</a>
+        <a href="#/partners" data-nav="partners"><svg class="i" aria-hidden="true"><use href="#i-map"/></svg><span>訪問・提携先</span></a>
+        <a href="#/sns" data-nav="sns"><svg class="i" aria-hidden="true"><use href="#i-horn"/></svg><span>発信</span></a>
       </div>
       <div class="nav-group" data-group="ops">
         <p class="nav-label">運営</p>
-        <a href="#/feedback" data-nav="feedback"><span class="ico">✉︎</span>要望ボックス<span id="fbBadge" class="nav-badge" hidden></span></a>
-        <a href="#/settings" data-nav="settings"><span class="ico">⚙</span>データと設定</a>
+        <a href="#/feedback" data-nav="feedback"><svg class="i" aria-hidden="true"><use href="#i-chat"/></svg><span>要望ボックス</span><span id="fbBadge" class="nav-badge" hidden></span></a>
+        <a href="#/settings" data-nav="settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>データと設定</span></a>
       </div>
     </nav>
     <div class="side-foot">
@@ -101,6 +112,7 @@
     <button class="topbar-menu" id="menuBtn" aria-label="メニューを開く" aria-controls="nav" aria-expanded="false"><span></span><span></span><span></span></button>
     <a href="#/portal" class="topbar-brand"><img src="assets/logo-mark.jpg" alt="" class="topbar-mark"><span>スタッフ名鑑</span></a>
     <span class="topbar-title" id="topbarTitle"></span>
+    <button type="button" class="topbar-find" data-find aria-label="さがす"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
   </header>
   <div class="scrim" id="scrim" hidden></div>
 
@@ -109,25 +121,27 @@
   </main>
 
   <nav class="tabbar" id="tabbar" aria-label="よく使う画面">
-    <a href="#/portal" data-tab="portal"><span class="tb-ico">⌂</span><span>ホーム</span><i class="tb-dot" id="tbAlert" hidden></i></a>
-    <a href="#/staff" data-tab="staff" class="tb-admin"><span class="tb-ico">◉</span><span>スタッフ</span></a>
-    <a href="#/leaves" data-tab="leaves" class="tb-admin"><span class="tb-ico">✉</span><span>申請</span><i class="tb-dot" id="tbLeave" hidden></i></a>
-    <a href="#/inventory" data-tab="inventory"><span class="tb-ico">▤</span><span>在庫</span><i class="tb-dot" id="tbInv" hidden></i></a>
-    <button type="button" data-tab="menu" id="tabMenu" class="tb-admin"><span class="tb-ico">☰</span><span>メニュー</span></button>
+    <a href="#/portal" data-tab="portal"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg><span>ホーム</span><i class="tb-dot" id="tbAlert" hidden></i></a>
+    <a href="#/staff" data-tab="staff" class="tb-admin"><svg class="i" aria-hidden="true"><use href="#i-people"/></svg><span>スタッフ</span></a>
+    <a href="#/leaves" data-tab="leaves" class="tb-admin"><svg class="i" aria-hidden="true"><use href="#i-leave"/></svg><span>申請</span><i class="tb-dot" id="tbLeave" hidden></i></a>
+    <a href="#/inventory" data-tab="inventory"><svg class="i" aria-hidden="true"><use href="#i-box"/></svg><span>在庫</span><i class="tb-dot" id="tbInv" hidden></i></a>
+    <button type="button" data-tab="menu" id="tabMenu" class="tb-admin"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg><span>メニュー</span></button>
   </nav>
 </div>
 
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
 
 <!-- 改ざん防止: 中身が1バイトでも違えば読み込まない（integrity） -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script src="config.js?v=20261225d"></script>
-<script src="sample-data.js?v=20261225d"></script>
-<script src="store.js?v=20261225d"></script>
-<script src="staff.js?v=20261225d"></script>
-<script src="interview.js?v=20261225d"></script>
-<script src="feedback.js?v=20261225d"></script>
-<script src="sns.js?v=20261225d"></script>
-<script src="app.js?v=20261225d"></script>
+<script src="icons.js?v=20261226b"></script>
+<script src="config.js?v=20261226b"></script>
+<script src="sample-data.js?v=20261226b"></script>
+<script src="store.js?v=20261226b"></script>
+<script src="staff.js?v=20261226b"></script>
+<script src="interview.js?v=20261226b"></script>
+<script src="feedback.js?v=20261226b"></script>
+<script src="sns.js?v=20261226b"></script>
+<script src="home.js?v=20261226b"></script>
+<script src="app.js?v=20261226b"></script>
 </body>
 </html>

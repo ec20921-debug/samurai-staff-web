@@ -150,7 +150,14 @@
       return Store._loadMe();
     },
     async demoSignIn(role) { if (cloud) fail('本番ではデモで入れません'); const me = demoMe(role); ssSet(LS.me, me); return me; },
-    async signOut() { if (cloud) await sb.auth.signOut(); ssSet(LS.me, null); },
+    async signOut() {
+      if (cloud) {
+        let r; try { r = await sb.auth.signOut(); } catch (e) { r = { error: e }; }
+        // 電波が切れていると、部品はこの端末の通行証を消さない（読み直すと前の人のまま入れてしまう）。この名鑑の分だけ、必ず消す
+        if (r && r.error) { const k = `sb-${new URL(cfg.supabaseUrl).hostname.split('.')[0]}-auth-token`; [k, k + '-code-verifier'].forEach((x) => localStorage.removeItem(x)); }
+      }
+      ssSet(LS.me, null);
+    },
 
     // ---------- スタッフ（名鑑）: 管理者だけ ----------
     async loadStaff() {
@@ -426,7 +433,10 @@
 
     // ---------- 入口の「みんなの場所」（最後に打刻した位置。v7-operations の窓口が役割を確かめ、全部・経営だけに返す）2026-12-07 ----------
     async portalLocations() {
-      if (!cloud || !cfg.opsUrl) return null;
+      if (!cloud) return { ok: true, at: '14:00', days: 14, people: [ // 見本（架空の人・プノンペンの公園と市場の場所）
+        { name: 'ワナ', lat: 11.5564, lng: 104.9282, working: true, kind: 'in', date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Phnom_Penh' }).format(new Date()), time: '7:02' },
+        { name: 'ソカ', lat: 11.5696, lng: 104.9210, working: true, kind: 'in', date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Phnom_Penh' }).format(new Date()), time: '7:55' }] };
+      if (!cfg.opsUrl) return null;
       const { data } = await sb.auth.getSession();
       if (!data || !data.session) return null;
       const res = await fetch(cfg.opsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },

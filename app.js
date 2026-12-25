@@ -55,13 +55,13 @@
     if (next < t) next = new Date(t.getFullYear() + 1, b.getMonth(), b.getDate());
     return Math.round((next - t) / 86400000);
   }
-  // 給与の照合結果（毎日 23 時）。経費（ルーティン経費）と食い違えば ⚠️、合っていれば小さく ✓
+  // 給与の照合結果（毎日 23 時）。経費（ルーティン経費）と食い違えば橙の札、合っていれば小さく「一致」
   function salaryCheckNote(p) {
     const c = (salaryChecks || []).find((x) => x.staff_id === p.id);
     if (!c) return '';
     const when = String(c.checked_at || '').slice(0, 10);
-    if (!c.ok) return `<div class="sal-warn">⚠️ ${esc(c.message)}（${esc(when)} の照合）<br><span>経費の設定は本体シートの「ルーティン経費」で直してください。名鑑の月給が正です。</span></div>`;
-    return `<div class="sal-ok">✓ 経費（${esc(c.routine_id || '')}）・スタッフマスターと一致（${esc(when)}）${c.message ? ' ・ ' + esc(c.message) : ''}</div>`;
+    if (!c.ok) return `<div class="sal-warn">${icon('alert')}<p><b>${esc(c.message)}（${esc(when)} の照合）</b>経費の設定は本体シートの「ルーティン経費」で直してください。名鑑の月給が正です。</p></div>`;
+    return `<div class="sal-ok">${icon('check')}経費（${esc(c.routine_id || '')}）・スタッフマスターと一致（${esc(when)}）${c.message ? ' ・ ' + esc(c.message) : ''}</div>`;
   }
   // 年齢の表示（年だけ分かっているときは「約」をつける）
   function ageText(bd) {
@@ -130,8 +130,9 @@
   let reports = []; // 自己申告（管理者は全員分）
   let inboxErr = false; // 休暇申請・自己申告を読めなかった（「申請はありません」と見間違えないように画面に出す）
   let salaryChecks = []; // 給与の照合結果（名鑑＝正 と ルーティン経費・スタッフマスター）
+  let staffErr = false; // スタッフを読めなかった（0人とは別。空の控えを作らない・「いません」と言わない）
   async function load() {
-    staff = await Store.loadStaff();
+    staffErr = true; staff = await Store.loadStaff(); staffErr = false;
     inboxErr = false;
     try { leaves = await Store.listLeave(); } catch (e) { leaves = []; inboxErr = true; }
     try { reports = await Store.listSelfReports(); } catch (e) { reports = []; inboxErr = true; }
@@ -167,73 +168,80 @@
     });
     return { at: 'デモ', days, people };
   }
+  let trainWait = true; // 読んでいる途中（カルテの学習の段が、あとから出て画面がずれないように場所を取っておく）
   async function loadTraining() {
     try { training = CLOUD ? await Store.trainingProgress() : sampleTraining(); } catch (e) { training = null; }
+    trainWait = false;
     paintTraining();
   }
   const trainOf = (id) => (training && training.people && training.people[id]) || null;
+  // 最後に学習してから何日あいたか（3日からは橙の札で知らせる）
+  const trainIdle = (t) => { const n = t.lastDay ? Math.round((todayYMD() - parseYMD(t.lastDay)) / 86400000) : 0; return n >= 3 ? n : 0; };
   // 一覧に出す小さな印（達成レベル＋％）
   function trainChip(id) {
     const t = trainOf(id); if (!t) return '';
-    const nh = t.nihongo ? ` <span class="badge ${t.nihongo.minutes7 > 0 ? 'badge-gold' : 'badge-mute'}">🗾 日本語 ${t.nihongo.minutes7}分/7日</span>` : '';
+    const nh = t.nihongo ? `<span class="badge badge-mute">日本語 7日で${t.nihongo.minutes7}分</span>` : '';
     if (t.nihongoOnly) return nh;
-    if (t.passed) return '<span class="badge badge-ok">📚 NYUMON 合格</span>' + nh;
-    if (!t.started) return '<span class="badge badge-mute">📚 まだ始めていない</span>' + nh;
-    const idle = t.lastDay ? Math.round((todayYMD() - parseYMD(t.lastDay)) / 86400000) : null;
-    return `<span class="badge ${idle != null && idle >= 3 ? 'badge-warn' : 'badge-gold'}">📚 学習中 ${t.percent}%${idle != null && idle >= 3 ? `・${idle}日あき` : ''}</span>` + nh;
+    if (t.passed) return '<span class="badge badge-ok">NYUMON 合格</span>' + nh;
+    if (!t.started) return '<span class="badge badge-mute">学習 まだ始めていない</span>' + nh;
+    const idle = trainIdle(t);
+    return `<span class="badge ${idle ? 'badge-warn' : 'badge-mute'}">学習中 ${t.percent}%${idle ? `・${idle}日あき` : ''}</span>` + nh;
   }
+  // カルテの名前のすぐ下に出す1段。押すと「資格・学び」のタブが開く
+  function trainStrip(id) {
+    const t = trainOf(id);
+    if (!t) return trainWait ? '<div class="ts is-wait"><span>学習の記録を読んでいます…</span></div>' : '';
+    const bit = (label, val) => `<span>${label} <b>${val}</b></span>`;
+    const idle = t.nihongoOnly ? 0 : trainIdle(t);
+    const bits = t.nihongoOnly ? [] : [bit('基本の問題', `${t.percent}%`), bit('この7日', `${t.minutes7}分`), bit('14日のうち', `${t.days14}日`)];
+    if (t.nihongo) bits.push(bit('日本語 この7日', `${t.nihongo.minutes7}分`));
+    return `<button type="button" class="ts" data-goto="learn" aria-label="学習のくわしい記録を開く">${icon('cap')}<b class="ts-l">${esc(t.nihongoOnly ? '学習' : t.passed || !t.started ? t.level : `NYUMON ${t.level}`)}</b>
+      <span class="ts-b">${idle ? `<span class="ts-idle">${idle}日あき</span>` : ''}${bits.join('')}</span>${icon('r')}</button>`;
+  }
+  // 14日の棒。goal があれば、その分数の所で色を変える（日本語: 15分・30分）
+  function trainBars(mins, goal) {
+    const days = training.days || [], top = Math.max(goal ? 30 : 15, ...mins.map((m) => m || 0));
+    return `<div class="tb">${days.map((d, i) => {
+      const m = mins[i] || 0, x = parseYMD(d), day = `${!i || x.getDate() === 1 ? `<span>${x.getMonth() + 1}/</span>` : ''}${x.getDate()}`;
+      return `<div class="${goal && m >= 30 ? 'is-30' : goal && m >= 15 ? 'is-15' : ''}" title="${esc(fmtDate(d))}：${m}分"><b>${m || ''}</b><i style="height:${m ? Math.max(4, Math.round(m / top * 56)) : 0}px"></i><small>${day}</small></div>`; }).join('')}</div>`;
+  }
+  const trainNums = (list) => `<dl class="tn" data-n="${list.length}">${list.map(([label, val, unit]) => `<div><dt>${label}</dt><dd><b>${val}</b>${unit}</dd></div>`).join('')}</dl>`;
   // 日本語アプリ（SAMURAI NIHONGO）の分数。目標は 1日15分・できれば30分
   function nihongoBlock(t) {
     const n = t.nihongo; if (!n) return '';
-    const days = training.days || [];
-    const dots = days.map((d, i) => `<span class="tr-dot ${n.mins[i] >= 30 ? 'star' : n.mins[i] >= 15 ? 'on' : n.mins[i] > 0 ? 'low' : ''}" title="${esc(fmtDate(d))}：${n.mins[i]}分">${n.mins[i] || ''}</span>`).join('');
-    return `<div class="tr-nh">
-      <div class="tr-nh-head"><b>🗾 日本語アプリ（SAMURAI NIHONGO）</b>
-        <span>${n.rank ? 'ランク ' + esc(n.rank) + '・' : ''}${n.lesson ? 'レッスン ' + esc(n.lesson) + '・' : ''}連続 ${n.streak || 0}日${n.lastDay ? '・最後に学習した日 ' + esc(fmtDate(n.lastDay)) : '・まだ記録がありません'}</span></div>
-      <div class="tr-nums tr-nums-3">
-        <div><b>${n.days14}</b><span>日／14日</span></div>
-        <div><b>${n.minutes7}</b><span>分／7日</span></div>
-        <div><b>${n.minutesTotal}</b><span>分（合計）</span></div>
-      </div>
-      <div class="tr-days"><div class="tr-days-label">この14日（数字はその日の分数。15分でこい色・30分で⭐の色）</div><div class="tr-dots">${dots}</div></div>
-    </div>`;
+    const sub = [n.rank && `ランク ${n.rank}`, n.lesson && `レッスン ${n.lesson}`, `連続 ${n.streak || 0}日`, n.lastDay ? `最後に学習した日 ${fmtDate(n.lastDay)}` : 'まだ記録がありません'].filter(Boolean);
+    return `<section class="card pf-card"><h2>日本語アプリ<small>SAMURAI NIHONGO</small></h2>
+      <p class="pf-sub">${sub.map(esc).join('・')}</p>
+      ${trainNums([['学習した日（14日のうち）', n.days14, '日'], ['この7日', n.minutes7, '分'], ['合計', n.minutesTotal, '分']])}
+      <h3>この14日の分数</h3>${trainBars(n.mins, true)}
+      <p class="tb-key"><i class="is-15"></i>15分から<i class="is-30"></i>30分から</p></section>`;
   }
-  // カルテのいちばん上に出すカード
+  // 「資格・学び」タブの先頭に出す、学習のくわしい記録
   function trainCard(id) {
     const t = trainOf(id); if (!t) return '';
-    if (t.nihongoOnly) return `<section class="card card-pad train-card"><h2 class="card-title"><span class="mark"></span>学習<span class="tr-at">${esc(training.at || '')} 時点</span></h2>${nihongoBlock(t)}</section>`;
-    const days = training.days || [];
-    const dots = days.map((d, i) => `<span class="tr-dot ${t.activeDays[i] ? 'on' : ''}" title="${esc(fmtDate(d))}：${t.mins[i]}分">${t.mins[i] || ''}</span>`).join('');
+    if (t.nihongoOnly) return nihongoBlock(t);
     const rate = t.answered ? Math.round(t.correct * 100 / t.answered) : null;
-    const ex = t.exam ? `<span class="badge ${t.passed ? 'badge-ok' : 'badge-warn'}">🎓 本番テスト ${esc(t.exam.replace(/^\S+\s+/, ''))}</span>` : '<span class="badge badge-mute">🎓 本番テスト まだ</span>';
-    return `<section class="card card-pad train-card">
-      <h2 class="card-title"><span class="mark"></span>学習（教育アプリ NYUMON）<span class="tr-at">${esc(training.at || '')} 時点</span></h2>
-      <div class="tr-top">
-        <div class="tr-level"><div class="tr-level-name">${esc(t.level)}</div>
-          <div class="tr-bar"><i style="width:${Math.min(t.percent, 100)}%"></i></div>
-          <div class="tr-sub">基本の問題 ${t.coreOk} / ${t.coreTotal} 問 できた（${t.percent}%）</div>
-          <div style="margin-top:8px">${ex}${t.stamps ? ` <span class="badge badge-gold">スタンプ ${t.stamps}</span>` : ''}</div></div>
-        <div class="tr-nums">
-          <div><b>${t.days14}</b><span>日／14日</span></div>
-          <div><b>${t.minutes7}</b><span>分／7日</span></div>
-          <div><b>${t.minutesTotal}</b><span>分（合計）</span></div>
-          <div><b>${rate == null ? '—' : rate + '%'}</b><span>正解率（${t.answered}問）</span></div>
-        </div>
+    const exam = t.exam ? t.exam.replace(/^\S+\s+/, '').replace(/\bpass(ed)?\b/i, '合格').replace(/\bfail(ed)?\b/i, '不合格') : '';
+    const pct = (ok, total) => (total ? Math.min(100, Math.round(ok * 100 / total)) : 0);
+    return `<section class="card pf-card"><h2>学習<small>教育アプリ NYUMON・${esc(training.at || '')} 時点</small></h2>
+      <div class="tr-lv"><b>${esc(t.level)}</b>${exam ? `<span class="badge ${t.passed ? 'badge-ok' : 'badge-warn'}">本番テスト ${esc(exam)}</span>` : '<span class="badge badge-mute">本番テスト まだ</span>'}${t.stamps ? `<span class="badge badge-mute">スタンプ ${t.stamps}</span>` : ''}</div>
+      <div class="tr-bar"><i style="width:${Math.min(t.percent, 100)}%"></i></div>
+      <p class="pf-sub">基本の問題 ${t.coreTotal}問のうち ${t.coreOk}問 できた（${t.percent}%）</p>
+      ${trainNums([['学習した日（14日のうち）', t.days14, '日'], ['この7日', t.minutes7, '分'], ['合計', t.minutesTotal, '分'], [`正解率（${t.answered}問）`, rate == null ? '—' : rate, rate == null ? '' : '%']])}
+      <h3>この14日の分数${t.lastDay ? `<small>最後に学習した日 ${esc(fmtDate(t.lastDay))}</small>` : ''}</h3>${trainBars(t.mins)}
+      <div class="tr-two">
+        <div><h3>単元ごと<small>できた問題</small></h3>
+          ${t.units.map((u) => `<div class="tr-unit"><span>${esc(u.label)}</span><span class="tr-unit-bar"><i style="width:${pct(u.ok, u.total)}%"></i></span><b>${Math.min(u.ok, u.total)}/${u.total}</b></div>`).join('')}</div>
+        <div><h3>今まちがえている問題<small>いちばん新しい答え</small></h3>
+          ${t.wrongNow.length ? `<ul class="tr-wrong">${t.wrongNow.map((w) => `<li>${esc(w.jp)}<small>${esc(w.id)}</small></li>`).join('')}</ul>` : `<p class="pf-sub">${t.started ? 'ありません' : 'まだ記録がありません'}</p>`}
+          ${t.notes ? `<p class="pf-sub">本人が書いた文（アイデア・質問・ひと言）：${t.notes}件</p>` : ''}</div>
       </div>
-      <div class="tr-days"><div class="tr-days-label">この14日（数字はその日の分数）${t.lastDay ? `・最後に学習した日 ${esc(fmtDate(t.lastDay))}` : ''}</div><div class="tr-dots">${dots}</div></div>
-      <div class="two-col" style="margin-top:14px">
-        <div><div class="tr-h">単元ごと（できた問題）</div>
-          ${t.units.map((u) => `<div class="tr-unit"><span>${esc(u.label)}</span><span class="tr-unit-bar"><i style="width:${u.total ? Math.round(u.ok * 100 / u.total) : 0}%"></i></span><b>${u.ok}/${u.total}</b></div>`).join('')}</div>
-        <div><div class="tr-h">今まちがえている問題（いちばん新しい答え）</div>
-          ${t.wrongNow.length ? `<ul class="tr-wrong">${t.wrongNow.map((w) => `<li><span>${esc(w.id)}</span> ${esc(w.jp)}</li>`).join('')}</ul>` : `<p class="empty">${t.started ? 'ありません' : 'まだ記録がありません'}</p>`}
-          ${t.notes ? `<p class="tr-sub" style="margin-top:8px">本人が書いた文（アイデア・質問・ひと言）：${t.notes}件</p>` : ''}</div>
-      </div>
-      ${nihongoBlock(t)}
-    </section>`;
+    </section>${nihongoBlock(t)}`;
   }
   // 届いたら、いま出ている画面に書き足す
   function paintTraining() {
     document.querySelectorAll('[data-train]').forEach((el) => { el.innerHTML = trainChip(el.dataset.train); });
+    document.querySelectorAll('[data-train-strip]').forEach((el) => { el.innerHTML = trainStrip(el.dataset.trainStrip); });
     document.querySelectorAll('[data-train-card]').forEach((el) => { el.innerHTML = trainCard(el.dataset.trainCard); });
   }
   // 1人分を保存（本番は1行 upsert、デモは全員分を localStorage へ）
@@ -284,16 +292,32 @@
   const byId = (id) => staff.find((p) => p.id === id);
   const active = () => staff.filter((p) => p.status !== '退職');
 
-  // ---------- 画面: ホーム ----------
+  // ---------- 名鑑の部品（まとめ・一覧・カルテ・誕生日・端末で同じ形にする） ----------
+  // 人の1行: 顔・名前・ひとこと・右に日付など（name と sub と right は、呼ぶ側で esc 済み）
+  const personRow = (p, name, sub, right = '') => `<a class="pl-row" href="#/staff/${esc(p.id)}">${avatar(p, 'av-40')}<span class="pl-t"><b>${name}</b>${sub ? `<small>${sub}</small>` : ''}</span>${right ? `<span class="pl-r">${right}</span>` : ''}</a>`;
+  // 数字の並び: [名前, 数字と単位の HTML, 添え書き]
+  const numStrip = (list) => `<dl class="card pf-nums">${list.map(([label, val, note]) => `<div><dt>${label}</dt><dd>${val}</dd>${note ? `<dd class="nt">${note}</dd>` : ''}</div>`).join('')}</dl>`;
+  // 記録の1行: 日付・中身・右に札（資格・研修・経歴・休暇・できごと・メモで同じ形）
+  const recRow = (date, title, sub = '', right = '') => `<li><span class="rec-d">${date}</span><div class="rec-b">${title ? `<b>${title}</b>` : ''}${sub ? `<p>${sub}</p>` : ''}</div>${right ? `<span class="rec-r">${right}</span>` : ''}</li>`;
+  const recCard = (title, rows, note = '') => (rows.length ? `<section class="card pf-card"><h2>${title}</h2>${note}<ul class="rec">${rows.join('')}</ul></section>` : '');
+  const resultBadge = (r) => (r ? `<span class="badge ${r === '合格' ? 'badge-ok' : r === '要再研修' ? 'badge-warn' : 'badge-mute'}">${esc(r)}</span>` : '');
+  const mdText = (bd) => (daysToBirthday(bd) == null ? (bd ? bdText(bd) : '—') : fmtDate(bd).replace(/^\d+年/, ''));
+  const byDateDesc = (list) => [...(list || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  // 「A・B・C」。言葉の途中では折り返さない
+  const dotList = (list) => list.filter(Boolean).map((x, i, a) => `<span class="nb">${esc(x)}${i < a.length - 1 ? '・' : ''}</span>`).join('');
+  const NEAR = 60; // 誕生日を大きく知らせるのは、この日数より近い時だけ
+
+  // ---------- 画面: 名鑑のまとめ ----------
   function viewHome() {
     const act = active();
     const t = todayYMD();
     // 本人と家族の誕生日をまとめて並べる
     const events = birthdayEvents(act).map((e) => ({ ...e, d: daysToBirthday(e.bd) }));
     const evName = (e) => esc(e.p.nickname || e.p.nameEn) + esc(e.who);
+    const likes = (e) => (e.likes ? `${e.who ? 'メモ' : '好きなもの'}：${esc(e.likes)}` : e.who ? '' : '好きなものは、まだ入っていません');
     const thisMonth = events.filter((e) => parseYMD(e.bd).getMonth() === t.getMonth());
-    const upcoming = [...events].sort((a, b) => a.d - b.d).slice(0, 6);
-    const todays = upcoming.filter((x) => x.d === 0);
+    const todays = events.filter((x) => x.d === 0); // 今日の人は上の帯に出すので、下の一覧には入れない
+    const upcoming = events.filter((x) => x.d > 0).sort((a, b) => a.d - b.d).slice(0, 6);
     const avgM = act.length ? Math.round(act.reduce((s, p) => s + tenureMonths(p.joinDate), 0) / act.length) : 0;
     const qualCount = act.reduce((s, p) => s + (p.qualifications || []).length, 0);
     const trainings = staff.flatMap((p) => (p.trainings || []).map((tr) => ({ p, tr })))
@@ -303,77 +327,32 @@
     // 入社記念日（次の60日以内）
     const anniv = act.filter((p) => p.joinDate && tenureMonths(p.joinDate) >= 11).map((p) => ({ p, d: daysToBirthday(p.joinDate) }))
       .filter((x) => x.d <= 60).sort((a, b) => a.d - b.d);
+    const nick = (p) => esc(p.nickname || p.nameEn);
+    const sec = (title, rows, none, cls = '') => `<section class="card pf-card ${cls}"><h2>${title}</h2>${rows.length ? rows.join('') : `<p class="pf-sub">${none}</p>`}</section>`;
+    const y = Math.floor(avgM / 12);
 
     return `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">ホーム</h1>
-          <p class="page-sub">${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日 時点 ・ Samurai Motors</p>
-        </div>
-        <a class="btn btn-gold" href="#/edit/new">＋ スタッフを登録</a>
-      </div>
-
-      ${todays.map((e) => { const p = e.p; return `
-        <a class="today-bd" href="#/staff/${esc(p.id)}" style="text-decoration:none">
-          ${avatar(p, 'av-40')}
-          <div><b>🎂 今日は ${evName(e)} の誕生日です（${age(e.bd)}歳）</b>
-          <div class="lr-sub">${e.who ? 'メモ' : '好きなもの'}: ${esc(e.likes || '未登録')}</div></div>
-        </a>`; }).join('')}
-
-      <div class="stats">
-        <div class="card stat"><div class="stat-label">在籍スタッフ</div><div class="stat-value">${act.length}<small>人</small></div><div class="stat-note">目標: 1年後に10人</div></div>
-        <div class="card stat"><div class="stat-label">今月の誕生日</div><div class="stat-value">${thisMonth.length}<small>人</small></div><div class="stat-note">${thisMonth.map(evName).join('・') || 'なし'}（家族も含む）</div></div>
-        <div class="card stat"><div class="stat-label">平均勤続</div><div class="stat-value">${Math.floor(avgM / 12) ? Math.floor(avgM / 12) + '<small>年</small>' : ''}${avgM % 12}<small>か月</small></div><div class="stat-note">在籍者の平均</div></div>
-        <div class="card stat"><div class="stat-label">資格・修了証</div><div class="stat-value">${qualCount}<small>件</small></div><div class="stat-note">在籍者の合計</div></div>
-      </div>
-
+      ${ui.pageHead('名鑑のまとめ', `${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日 時点`, `<a class="btn btn-gold" href="#/edit/new">${icon('plus')}スタッフを登録</a>`)}
+      ${todays.map((e) => `<a class="pf-today" href="#/staff/${esc(e.p.id)}">${icon('cake')}<span><b>今日は${evName(e)}の誕生日です<span class="nb">（${age(e.bd)}歳）</span></b><small>${likes(e)}</small></span>${icon('r', 'go')}</a>`).join('')}
+      ${numStrip([
+        ['在籍スタッフ', `<b>${act.length}</b>人`, '目標：1年後に10人'],
+        ['今月の誕生日', `<b>${thisMonth.length}</b>人`, `${thisMonth.map(evName).join('・') || 'なし'}（家族も含む）`],
+        ['平均の勤続', `${y ? `<b>${y}</b>年` : ''}<b>${avgM % 12}</b>か月`, '在籍している人の平均'],
+        ['資格・修了証', `<b>${qualCount}</b>件`, '在籍している人の合計'],
+      ])}
       <div class="home-grid">
-        <div class="stack">
-          <section class="card card-pad">
-            <h2 class="card-title"><span class="mark"></span>次の誕生日</h2>
-            ${upcoming.length ? upcoming.map((e) => { const p = e.p, d = e.d; return `
-              <a class="list-row" href="#/staff/${esc(p.id)}">
-                ${avatar(p, 'av-40')}
-                <div class="lr-body"><div class="lr-name">${evName(e)}</div>
-                <div class="lr-sub">🎁 ${e.who ? 'メモ' : '好きなもの'}: ${esc(e.likes || '未登録')}</div></div>
-                <div class="lr-right"><div class="countdown">${d === 0 ? '今日' : 'あと' + d + '日'}</div>${fmtDate(e.bd).replace(/^\d+年/, '')}・${age(e.bd) + (d === 0 ? 0 : 1)}歳に</div>
-              </a>`; }).join('') : '<p class="empty">誕生日が登録されたスタッフがいません。</p>'}
-          </section>
-          <section class="card card-pad">
-            <h2 class="card-title"><span class="mark"></span>最近の研修・教育</h2>
-            ${trainings.length ? trainings.map(({ p, tr }) => `
-              <a class="list-row" href="#/staff/${esc(p.id)}">
-                ${avatar(p, 'av-40')}
-                <div class="lr-body"><div class="lr-name">${esc(tr.title)}</div><div class="lr-sub">${esc(p.nickname || p.nameEn)} ・ 担当: ${esc(tr.by || '—')}</div></div>
-                <div class="lr-right">${fmtDate(tr.date)}<br>${tr.result ? `<span class="chip chip-gold">${esc(tr.result)}</span>` : ''}</div>
-              </a>`).join('') : '<p class="empty">研修の記録はまだありません。</p>'}
-          </section>
+        <div class="pf-col">
+          ${sec('次の誕生日', upcoming.map((e) => {
+            const near = e.d <= NEAR, md = fmtDate(e.bd).replace(/^\d+年/, ''), to = `${age(e.bd) + 1}歳に`;
+            return personRow(e.p, evName(e), likes(e), near ? `<b>あと${e.d}日</b><small>${md}・${to}</small>` : `${md}<small>${to}</small>`);
+          }), '誕生日が入っているスタッフがいません。')}
+          ${sec('最近の研修・教育', trainings.map(({ p, tr }) => personRow(p, esc(tr.title), `${nick(p)}・教えた人 ${esc(tr.by || '—')}`, `${fmtDate(tr.date)}${tr.result ? `<small>${resultBadge(tr.result)}</small>` : ''}`)), '研修の記録はまだありません。')}
         </div>
-        <div class="stack">
-          <section class="card card-pad">
-            <h2 class="card-title"><span class="mark"></span>新しく入った人（3か月以内）</h2>
-            ${newcomers.length ? newcomers.map((p) => `
-              <a class="list-row" href="#/staff/${esc(p.id)}">
-                ${avatar(p, 'av-40')}
-                <div class="lr-body"><div class="lr-name">${esc(p.nickname || p.nameEn)}</div><div class="lr-sub">${esc(p.role)} ・ ${esc(p.employment)}</div></div>
-                <div class="lr-right">${fmtDate(p.joinDate)}入社<br>${tenure(p.joinDate)}</div>
-              </a>`).join('') : '<p class="empty">該当なし</p>'}
-          </section>
-          <section class="card card-pad">
-            <h2 class="card-title"><span class="mark"></span>入社記念日（60日以内）</h2>
-            ${anniv.length ? anniv.map(({ p, d }) => `
-              <a class="list-row" href="#/staff/${esc(p.id)}">
-                ${avatar(p, 'av-40')}
-                <div class="lr-body"><div class="lr-name">${esc(p.nickname || p.nameEn)}</div><div class="lr-sub">${fmtDate(p.joinDate)}入社</div></div>
-                <div class="lr-right">${d === 0 ? '今日' : 'あと' + d + '日'}</div>
-              </a>`).join('') : '<p class="empty">該当なし</p>'}
-          </section>
-          <section class="card card-pad">
-            <h2 class="card-title"><span class="mark"></span>できる作業の人数</h2>
-            ${SKILLS.map((s) => { const n = act.filter((p) => (p.skills || []).includes(s)).length; return `
-              <div class="lang-bar"><span class="ln" style="width:110px">${esc(s)}</span>
-              <div class="dots">${Array.from({ length: Math.max(act.length, 1) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>
-              <span class="lv">${n}人</span></div>`; }).join('')}
+        <div class="pf-col">
+          ${sec('新しく入った人<small>3か月以内</small>', newcomers.map((p) => personRow(p, nick(p), `${esc(p.role)}・${esc(p.employment)}`, `${fmtDate(p.joinDate)}<small>${tenure(p.joinDate)}</small>`)), 'いまは いません。')}
+          ${sec('入社記念日<small>60日以内</small>', anniv.map(({ p, d }) => personRow(p, nick(p), `${fmtDate(p.joinDate)} 入社`, `<b>${d === 0 ? '今日' : `あと${d}日`}</b>`)), 'いまは ありません。')}
+          <section class="card pf-card"><h2>できる作業の人数<small>${act.length}人のうち</small></h2>
+            ${SKILLS.map((s) => { const n = act.filter((p) => (p.skills || []).includes(s)).length; return `<div class="sk"><span>${esc(s)}</span><i><i style="width:${act.length ? Math.round(n / act.length * 100) : 0}%"></i></i><b>${n}人</b></div>`; }).join('')}
           </section>
         </div>
       </div>`;
@@ -382,6 +361,7 @@
   // ---------- 画面: スタッフ一覧 ----------
   const listState = { q: '', role: '', skill: '', status: '在籍・休職', mode: 'card' };
   try { const m = localStorage.getItem('smStaff.listMode'); if (m) listState.mode = m; } catch (e) { /* 無視 */ }
+  let filterOpen = false; // スマホの「しぼり込み」を開いているか
 
   function filtered() {
     const q = listState.q.trim().toLowerCase();
@@ -400,58 +380,60 @@
   }
 
   function viewStaff() {
+    const seg = (k, label) => `<button type="button" data-mode="${k}" class="${listState.mode === k ? 'on' : ''}" aria-pressed="${listState.mode === k}">${label}</button>`;
     return `
-      <div class="page-head">
-        <div><h1 class="page-title">スタッフ一覧</h1><p class="page-sub">顔写真をクリックすると個人カルテが開きます</p></div>
-        <a class="btn btn-gold" href="#/edit/new">＋ スタッフを登録</a>
+      ${ui.pageHead('スタッフ一覧', '押すとカルテが開きます', `<a class="btn btn-gold" href="#/edit/new">${icon('plus')}スタッフを登録</a>`)}
+      <div class="toolbar st-tools">
+        <label class="st-find">${icon('search')}<span class="vh">スタッフをさがす</span><input class="search" id="fQ" type="search" placeholder="名前・出身地・資格" value="${esc(listState.q)}"></label>
+        <button type="button" class="btn st-fbtn" id="fBtn" aria-controls="stFilter" aria-expanded="${filterOpen}">${icon('sliders')}しぼり込み<b id="fCount" hidden></b></button>
+        <div class="st-filter ${filterOpen ? 'is-open' : ''}" id="stFilter">
+          <select id="fRole" aria-label="役職"><option value="">役職：すべて</option>${ROLES.map((r) => `<option ${listState.role === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+          <select id="fSkill" aria-label="できる作業"><option value="">できる作業：すべて</option>${SKILLS.map((r) => `<option ${listState.skill === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+          <select id="fStatus" aria-label="状態">${['在籍・休職', '退職', 'すべて'].map((r) => `<option ${listState.status === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+          <div class="seg" role="group" aria-label="見せ方">${seg('card', '顔写真')}${seg('table', '一覧表')}</div>
+        </div>
       </div>
-      <div class="toolbar">
-        <input class="search" id="fQ" type="search" placeholder="名前・呼び名・出身地・資格で検索" value="${esc(listState.q)}">
-        <select id="fRole"><option value="">役職: すべて</option>${ROLES.map((r) => `<option ${listState.role === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
-        <select id="fSkill"><option value="">できる作業: すべて</option>${SKILLS.map((r) => `<option ${listState.skill === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
-        <select id="fStatus">${['在籍・休職', '退職', 'すべて'].map((r) => `<option ${listState.status === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
-        <div class="seg"><button data-mode="card" class="${listState.mode === 'card' ? 'on' : ''}">顔写真</button><button data-mode="table" class="${listState.mode === 'table' ? 'on' : ''}">一覧表</button></div>
+      <div class="st-sub"><p class="count-note" id="stCount" role="status"></p>
+        ${AI_ON ? `<details class="ai-fold"><summary>${icon('spark')}AI に聞く${CLOUD ? '' : '<small>見本</small>'}${icon('d', 'go')}</summary>
+          <div class="ai-ask"><input id="aiQ" aria-label="AI に聞くこと" placeholder="例：POLISH ができて英語で接客できる人は？" maxlength="300"><button class="btn" id="aiQBtn">聞く</button></div>
+          <div id="aiQOut" class="ai-out" hidden></div></details>` : ''}
       </div>
-      ${AI_ON ? `<section class="card card-pad ai-card" style="margin-bottom:16px">
-        <div class="ai-ask"><span class="ai-mark">✦</span>
-          <input id="aiQ" placeholder="AI に聞く（例: POLISH ができて英語で接客できる人は？ ／ 来月誕生日の人は？）" maxlength="300">
-          <button class="btn btn-sm btn-dark" id="aiQBtn">聞く</button></div>
-        <div id="aiQOut" class="ai-out" hidden></div>
-      </section>` : ''}
       <div id="listBody"></div>`;
   }
   function renderList() {
     const rows = filtered();
     const body = $('#listBody'); if (!body) return;
-    const note = `<p class="count-note">${rows.length}人を表示中</p>`;
-    if (!rows.length) { body.innerHTML = note + '<div class="card card-pad empty">条件に合うスタッフがいません。</div>'; return; }
+    // しぼり込みの印: 選んである欄は濃く、スマホのボタンには数を出す
+    const picked = [['#fRole', !!listState.role], ['#fSkill', !!listState.skill], ['#fStatus', listState.status !== '在籍・休職']];
+    picked.forEach(([sel, on]) => $(sel).classList.toggle('is-set', on));
+    const n = picked.filter((x) => x[1]).length;
+    $('#fCount').hidden = !n; $('#fCount').textContent = n;
+    const any = n || listState.q.trim();
+    $('#stCount').innerHTML = `<b>${rows.length}</b>人${any ? '<button type="button" class="lk" data-fclear>しぼり込みを外す</button>' : ''}`;
+    if (!rows.length) { body.innerHTML = ui.empty('search', '条件に合うスタッフがいません', any ? 'ことばや、しぼり込みを変えてみてください。' : ''); return; }
+    const sample = (p) => (p.sample ? '<span class="badge badge-mute">サンプル</span>' : '');
     if (listState.mode === 'table') {
-      body.innerHTML = note + `<div class="card table-wrap"><table class="tbl">
-        <thead><tr><th>名前</th><th>役職</th><th>雇用</th><th>年齢</th><th>誕生日</th><th>出身地</th><th>入社日（勤続）</th><th>できる作業</th><th>学習</th><th>状態</th></tr></thead>
+      const two = (a, b) => `${a}${b ? `<small>${b}</small>` : ''}`;
+      body.innerHTML = `<div class="card table-wrap"><table class="tbl st-tbl">
+        <thead><tr><th>名前</th><th>役職・雇用</th><th>年齢・誕生日</th><th>出身地</th><th>入社日・勤続</th><th>できる作業</th><th>学習</th><th>状態</th></tr></thead>
         <tbody>${rows.map((p) => `<tr>
-          <td><a class="who" href="#/staff/${esc(p.id)}">${avatar(p, 'av-40')}<span>${esc(p.nameEn)}<br><span style="font-weight:400;font-size:12px;color:var(--ink-3)">${esc(p.nickname)}</span></span></a></td>
-          <td>${esc(p.role)}</td><td>${esc(p.employment)}</td><td>${age(p.birthday) ?? '—'}歳</td>
-          <td>${fmtDate(p.birthday).replace(/^\d+年/, '')}</td><td>${esc(p.birthplace || '—')}</td>
-          <td>${fmtDate(p.joinDate)}<br><span style="font-size:12px;color:var(--ink-3)">${tenure(p.joinDate)}</span></td>
-          <td>${(p.skills || []).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</td>
-          <td data-train="${esc(p.id)}">${trainChip(p.id)}</td>
-          <td>${statusBadge(p.status)}${p.sample ? ' <span class="badge badge-sample">サンプル</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`;
+          <td><a class="who" href="#/staff/${esc(p.id)}">${avatar(p, 'av-40')}<span>${esc(p.nameEn)}<small>${esc(p.nickname)}</small></span></a></td>
+          <td>${two(esc(p.role), esc(p.employment))}</td><td>${two(p.birthday ? esc(ageText(p.birthday)) : '—', p.birthday ? mdText(p.birthday) : '')}</td>
+          <td>${esc(p.birthplace || '—')}</td><td>${two(fmtDate(p.joinDate), tenure(p.joinDate))}</td>
+          <td class="wrap">${dotList(p.skills || []) || '—'}</td>
+          <td><span class="tc" data-train="${esc(p.id)}">${trainChip(p.id)}</span></td>
+          <td><span class="tc">${statusBadge(p.status)}${sample(p)}</span></td></tr>`).join('')}</tbody></table></div>`;
       return;
     }
-    body.innerHTML = note + `<div class="grid">${rows.map((p) => `
+    body.innerHTML = `<div class="st-grid">${rows.map((p) => `
       <a class="card pcard ${p.status === '退職' ? 'retired' : ''}" href="#/staff/${esc(p.id)}">
-        <div class="pcard-photo">
-          ${p.photo ? `<img src="${esc(p.photo)}" alt="">` : `<span class="initials">${esc(initials(p))}</span>`}
-          ${p.sample ? '<span class="tag-tl badge badge-sample">サンプル</span>' : ''}
-          ${p.status !== '在籍' ? `<span class="tag-tr">${statusBadge(p.status)}</span>` : ''}
-        </div>
-        <div class="pcard-body">
-          <div class="pcard-name">${esc(p.nameEn)}</div>
-          <div class="pcard-nick">${esc(p.nickname || '')}${p.nameKm ? ` ・ <span class="km">${esc(p.nameKm)}</span>` : ''}</div>
-          <div class="pcard-meta">${esc(p.role)} ・ ${age(p.birthday) ?? '—'}歳 ・ ${esc(p.birthplace || '—')}<br>勤続 ${tenure(p.joinDate)}</div>
-          <div class="pcard-train" data-train="${esc(p.id)}">${trainChip(p.id)}</div>
-          <div>${(p.skills || []).slice(0, 4).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}${(p.skills || []).length > 4 ? `<span class="chip">+${p.skills.length - 4}</span>` : ''}</div>
-        </div>
+        <span class="pcard-photo">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(initials(p))}</span>
+        <span class="pcard-body">
+          <span class="pcard-name"><b>${esc(p.nameEn)}</b><span>${esc(p.nickname || '')}</span>${p.nameKm ? `<span class="km">${esc(p.nameKm)}</span>` : ''}</span>
+          <span class="pcard-meta">${dotList([p.role, p.birthday ? ageText(p.birthday) : '', p.birthplace])}<br>勤続 ${tenure(p.joinDate)}</span>
+          ${(p.skills || []).length ? `<span class="pcard-skill">${dotList(p.skills)}</span>` : ''}
+          <span class="pcard-tags">${p.status !== '在籍' ? statusBadge(p.status) : ''}<span class="tc" data-train="${esc(p.id)}">${trainChip(p.id)}</span>${sample(p)}</span>
+        </span>
       </a>`).join('')}</div>`;
   }
   function bindStaff() {
@@ -463,7 +445,7 @@
       const out = $('#aiQOut'); out.hidden = false;
       runAI(qb, out, 'search', { question: q }, (r) => `
         <p class="ai-profile">${esc(r.answer || '')}</p>
-        ${(r.matches || []).map((m) => { const p = byId(m.id); return `<a class="list-row" href="#/staff/${esc(m.id)}">${p ? avatar(p, 'av-40') : ''}<div class="lr-body"><div class="lr-name">${esc(m.name || (p && p.nameEn) || m.id)}</div><div class="lr-sub">${esc(m.why || '')}</div></div></a>`; }).join('')}`);
+        ${(r.matches || []).map((m) => { const p = byId(m.id) || { id: m.id, nameEn: m.name || m.id }; return personRow(p, esc(m.name || p.nameEn), esc(m.why || '')); }).join('')}`);
     };
     qb.addEventListener('click', ask);
     qi.addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(); });
@@ -472,10 +454,16 @@
     $('#fRole').addEventListener('change', (e) => { listState.role = e.target.value; renderList(); });
     $('#fSkill').addEventListener('change', (e) => { listState.skill = e.target.value; renderList(); });
     $('#fStatus').addEventListener('change', (e) => { listState.status = e.target.value; renderList(); });
-    document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+    $('#fBtn').addEventListener('click', () => { filterOpen = !filterOpen; $('#stFilter').classList.toggle('is-open', filterOpen); $('#fBtn').setAttribute('aria-expanded', String(filterOpen)); });
+    $('#stCount').addEventListener('click', (e) => {
+      if (!e.target.closest('[data-fclear]')) return;
+      Object.assign(listState, { q: '', role: '', skill: '', status: '在籍・休職' });
+      $('#fQ').value = ''; $('#fRole').value = ''; $('#fSkill').value = ''; $('#fStatus').value = listState.status; renderList();
+    });
+    document.querySelectorAll('.st-tools .seg button').forEach((b) => b.addEventListener('click', () => {
       listState.mode = b.dataset.mode;
       try { localStorage.setItem('smStaff.listMode', listState.mode); } catch (e) { /* 無視 */ }
-      document.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
+      document.querySelectorAll('.st-tools .seg button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
       renderList();
     }));
   }
@@ -519,7 +507,7 @@
     let months = null; let note = '';
     if (!CLOUD) {
       const w = sampleWork(p);
-      note = '本体のスプレッドシートとはまだつないでいません（デモ）。' + (w ? '下の数字は見た目を確かめるための仮の数字です。' : '');
+      note = '本体のスプレッドシートとはまだつないでいません（デモ）。' + (w ? 'この数字は、見た目を確かめるための仮の数字です。' : '');
       months = w ? w.months.map((m) => ({ ...m, missing: 0, leave: 0 })) : null;
     } else {
       try {
@@ -540,35 +528,35 @@
             missing: inM.filter((r) => r.clock_in && !r.clock_out).length, off: Math.max(lastDay - inM.length, 0), leave: leaveN });
         }
         if (!rows.length) months = null;
-      } catch (e) { box.innerHTML = `<div class="note-box">勤怠を読めませんでした: ${esc(e.message)}</div>`; return; }
+      } catch (e) { box.innerHTML = `<p class="pf-say is-warn">${icon('alert')}<span><b>勤怠を読めませんでした</b>${esc(e.message)}</span></p>`; return; }
     }
-    if (!months || !months.length) { box.innerHTML = `<div class="note-box">${esc(note)}<br>この人の勤怠の記録はまだありません。</div>`; return; }
+    if (!months || !months.length) { box.innerHTML = `${ui.empty('clock', 'この人の勤怠の記録はまだありません')}<p class="pf-note">${esc(note)}</p>`; return; }
     const now = months[months.length - 1]; const maxH = Math.max(...months.map((m) => m.hours), 1);
     box.innerHTML = `
-      <div class="note-box" style="margin-bottom:16px">${esc(note)}</div>
-      <div class="stats">
-        <div class="card stat"><div class="stat-label">今月の勤務日数</div><div class="stat-value">${now.days}<small>日</small></div><div class="stat-note">${t.getMonth() + 1}月1日〜今日</div></div>
-        <div class="card stat"><div class="stat-label">今月の勤務時間</div><div class="stat-value">${now.hours}<small>時間</small></div><div class="stat-note">${now.missing ? `退勤の押し忘れ ${now.missing}日（時間に入っていません）` : '1日平均 ' + (now.hours / Math.max(now.days, 1)).toFixed(1) + ' 時間'}</div></div>
-        <div class="card stat"><div class="stat-label">今月の休み</div><div class="stat-value">${now.off}<small>日</small></div><div class="stat-note">うち承認済みの休暇 ${now.leave}日</div></div>
-        <div class="card stat"><div class="stat-label">有給の残り</div><div class="stat-value" style="font-size:18px;color:var(--ink-3)">未設定</div><div class="stat-note">ルールを決めたら表示</div></div>
-      </div>
-      <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>月ごとの勤務時間と休み</h2>
-        <div class="bars">${months.map((m) => `
-          <div class="bar-col"><div class="bar-val">${m.hours}h</div><div class="bar" style="height:${Math.round(m.hours / maxH * 120)}px"></div>
-          <div class="bar-m">${m.label}</div><div class="bar-off">出勤 ${m.days}日・休み ${m.off}日</div>${m.missing ? `<div class="bar-off" style="color:var(--warn)">押し忘れ ${m.missing}</div>` : ''}</div>`).join('')}</div>
+      ${numStrip([
+        ['今月の勤務日数', `<b>${now.days}</b>日`, `${t.getMonth() + 1}月1日〜今日`],
+        ['今月の勤務時間', `<b>${now.hours}</b>時間`, now.missing ? `<span class="is-warn">退勤の押し忘れ ${now.missing}日（時間に入っていません）</span>` : `1日平均 ${(now.hours / Math.max(now.days, 1)).toFixed(1)}時間`],
+        ['今月の休み', `<b>${now.off}</b>日`, `うち承認済みの休暇 ${now.leave}日`],
+        ['有給の残り', '未設定', 'ルールを決めたら出ます'],
+      ])}
+      <section class="card pf-card"><h2>月ごとの勤務時間と休み</h2>
+        <div class="wb">${months.map((m, i) => `
+          <div class="${i === months.length - 1 ? 'is-now' : ''}"><b>${m.hours}<small>時間</small></b><i style="height:${Math.round(m.hours / maxH * 120)}px"></i>
+          <strong>${m.label}</strong><span>出勤 ${m.days}日</span><span>休み ${m.off}日</span>${m.missing ? `<span class="is-warn">押し忘れ ${m.missing}日</span>` : ''}</div>`).join('')}</div>
+        <p class="pf-note">${esc(note)}</p>
       </section>`;
   }
 
   // AI の結果を表示する
-  const aiDemo = '<p class="note-box">デモ表示です。Supabase につなぐと、ここに AI の答えが出ます。</p>';
-  const aiList = (arr) => (arr && arr.length ? `<ul class="ai-list">${arr.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="empty">—</p>');
+  const aiDemo = '<p class="pf-sub">見本の画面では動きません。本番で使えるようにすると、ここに AI の答えが出ます。</p>';
+  const aiList = (arr) => (arr && arr.length ? `<ul class="ai-list">${arr.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="pf-sub">—</p>');
   async function runAI(btn, out, action, payload, renderFn) {
     btn.disabled = true; const old = btn.textContent; btn.textContent = '考え中…';
-    out.innerHTML = '<p class="empty">AI が読んでいます（10〜20秒ほど）…</p>';
+    out.innerHTML = '<p class="pf-sub">AI が読んでいます（10〜20秒ほど）…</p>';
     try {
       const r = await Store.ai(action, payload);
       out.innerHTML = r && r.demo ? aiDemo : r && r.raw ? `<p>${esc(r.raw)}</p>` : renderFn(r);
-    } catch (e) { out.innerHTML = `<p class="note-box">AI を使えませんでした: ${esc(e.message)}</p>`; }
+    } catch (e) { out.innerHTML = `<p class="pf-say">${icon('alert')}<span>AI を使えませんでした：${esc(e.message)}</span></p>`; }
     btn.disabled = false; btn.textContent = old;
   }
   function bindAI(id) {
@@ -579,39 +567,59 @@
       <p class="ai-foot">AI のまとめです。判断は日本メンバーが行ってください。</p>`));
     const gb = $('#aiGiftBtn');
     if (gb) gb.addEventListener('click', () => runAI(gb, $('#aiGiftOut'), 'gift', { staffId: id }, (r) => `
-      ${(r.ideas || []).map((g) => `<div class="ai-gift"><b>${esc(g.item)}</b> <span class="chip chip-gold">${esc(g.budget || '')}</span><div class="lr-sub">${esc(g.why || '')}</div></div>`).join('')}
-      ${r.ask ? `<p class="ai-foot">本人に聞くとよいこと: ${esc(r.ask)}</p>` : ''}`));
+      ${(r.ideas || []).map((g) => `<div class="ai-gift"><b>${esc(g.item)}</b> <span class="chip">${esc(g.budget || '')}</span><p class="pf-sub">${esc(g.why || '')}</p></div>`).join('')}
+      ${r.ask ? `<p class="ai-foot">本人に聞くとよいこと：${esc(r.ask)}</p>` : ''}`));
   }
 
   // ---------- 画面: 休暇申請（管理者） ----------
-  let leaveFilter = 'pending';
-  const inboxErrBox = () => (inboxErr ? '<div class="note-box" data-inboxerr style="margin-bottom:16px;color:var(--warn)">読み込めませんでした。下の一覧は最新ではないかもしれません。インターネットを確かめて、画面を開き直してください。</div>' : '');
+  let leaveFilter = 'pending'; let leaveDoneAt = 0; // 承認・却下が終わった時刻
+  const inboxErrBox = () => (inboxErr ? `<p class="of-warn" data-inboxerr>${icon('alert')}<span>読み込めませんでした。下の一覧は最新ではないかもしれません。インターネットを確かめて、画面を開き直してください。</span></p>` : '');
+  // 「11月14日(土)」。年は、今年と違う時だけ付ける（skipMonth＝「〜15日(日)」のように日だけ）
+  function dayText(s, skipMonth) {
+    const d = parseYMD(s); if (!d || s.length <= 7) return fmtDate(s);
+    const y = d.getFullYear() === todayYMD().getFullYear() ? '' : `${d.getFullYear()}年`;
+    return `${skipMonth ? '' : `${y}${d.getMonth() + 1}月`}${d.getDate()}日<small>(${'日月火水木金土'[d.getDay()]})</small>`;
+  }
+  const leaveWhen = (r) => dayText(r.start_date) + (r.end_date !== r.start_date ? '〜' + dayText(r.end_date, String(r.start_date).slice(0, 7) === String(r.end_date).slice(0, 7)) : '');
+  const plainDay = (s) => dayText(s).replace(/<small>.*<\/small>/, ''); // 曜日なし（申請した日など、小さい字の所）
+  // 申請・申告の「だれ・いつ送ったか」
+  function reqWho(sid, sub) {
+    const p = byId(sid);
+    return `<div class="of-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : sid)}</b><small>${sub}</small></div></div>`;
+  }
   function viewLeaves() {
     const rows = leaves.filter((r) => leaveFilter === 'all' || r.status === leaveFilter);
-    const who = (sid) => byId(sid);
-    return `
-      <div class="page-head"><div><h1 class="page-title">休暇申請</h1><p class="page-sub">現場スタッフが自分の画面から出した申請です。承認・却下すると、本人の画面に結果が出ます。</p></div></div>
-      ${inboxErrBox()}
-      <div class="toolbar"><div class="seg">${[['pending', `承認待ち（${pendingCount()}）`], ['approved', '承認'], ['rejected', '却下'], ['cancelled', '取り消し'], ['all', 'すべて']].map(([k, l]) => `<button data-lf="${k}" class="${leaveFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      ${rows.length ? `<div class="stack">${rows.map((r) => { const p = who(r.staff_id); return `
-        <section class="card card-pad leave-row">
-          <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b><div class="lr-sub">${fmtDate(r.created_at ? isoLocalDay(r.created_at) : '')} に申請</div></div></div>
-          <div class="leave-body">
-            <div><b>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? ' 〜 ' + fmtDate(r.end_date) : ''}</b>（${leaveSpan(r)}） ・ ${esc(LEAVE_KIND[r.kind] || r.kind)} ${leaveBadge(r.status)}</div>
-            ${r.reason ? `<div class="lr-sub">理由: ${esc(r.reason)}</div>` : ''}
-            ${r.admin_note ? `<div class="lr-sub">メモ: ${esc(r.admin_note)}</div>` : ''}
+    // 承認と却下: 離して置く・大きくする。ひとことの説明は欄の上に出す（欄の中だと途中で切れて「英語で」が読めなかった）
+    const note = (r, label, ex = '') => `<label class="field"><span>${label}<small>英語か、やさしい日本語で</small></span><input data-note="${esc(r.id)}" placeholder="${ex}"></label>`;
+    const act = (r) => (r.status === 'pending' ? `<div class="of-decide">${note(r, '本人へのひとこと（なくてもよい）', '例: OK, enjoy!')}
+            <button class="btn" data-dec="rejected" data-id="${esc(r.id)}">却下</button>
+            <button class="btn btn-gold" data-dec="approved" data-id="${esc(r.id)}">承認</button></div>`
+      : r.status === 'approved' ? `<details class="of-undo"><summary>承認を取り消す${icon('d')}</summary><div class="of-decide is-one">${note(r, '取り消す時の、本人へのひとこと（なくてもよい）')}
+            <button class="btn btn-danger" data-dec="cancelled" data-id="${esc(r.id)}">承認した休暇を取り消す</button></div></details>` : '');
+    const row = (r) => `
+        <section class="of-leave ${leaveFilter === 'pending' ? 'card' : ''}">
+          ${reqWho(r.staff_id, `${r.created_at ? plainDay(isoLocalDay(r.created_at)) : '—'}に申請`)}
+          <div class="of-what">
+            <p class="of-when"><b>${leaveWhen(r)}</b><span>${leaveSpan(r)}</span>${leaveFilter === 'all' ? leaveBadge(r.status) : ''}</p>
+            <p><span>${esc(LEAVE_KIND[r.kind] || r.kind)}</span>${r.reason ? `<span class="of-why"><small>理由</small>${esc(r.reason)}</span>` : ''}</p>
+            ${r.admin_note ? `<p><span class="of-why"><small>本人へのひとこと</small>${esc(r.admin_note)}</span></p>` : ''}
           </div>
-          ${r.status === 'pending' ? `<div class="leave-act">
-            <input data-note="${esc(r.id)}" placeholder="本人へのメモ（任意・英語かやさしい日本語で）">
-            <button class="btn btn-gold btn-sm" data-dec="approved" data-id="${esc(r.id)}">承認</button>
-            <button class="btn btn-sm" data-dec="rejected" data-id="${esc(r.id)}">却下</button></div>` : r.status === 'approved' ? `<div class="leave-act">
-            <input data-note="${esc(r.id)}" placeholder="取り消す時の本人へのメモ（任意）">
-            <button class="btn btn-sm" data-dec="cancelled" data-id="${esc(r.id)}">承認した休暇を取り消す</button></div>` : ''}
-        </section>`; }).join('')}</div>` : '<div class="card card-pad empty">該当する申請はありません。</div>'}`;
+          ${act(r)}
+        </section>`;
+    const list = rows.length ? `<div class="${leaveFilter === 'pending' ? 'of-cards' : 'card of-rows'}">${rows.map(row).join('')}</div>`
+      : inboxErr ? ui.empty('alert', '申請を読めませんでした', 'インターネットを確かめて、画面を開き直してください。')
+      : leaveFilter === 'pending' ? ui.empty('checkc', '承認待ちの申請はありません', '新しい申請が来ると、ここと、ホームの「やること」に出ます。')
+      : ui.empty('leave', '該当する申請はありません');
+    return `
+      ${ui.pageHead('休暇申請', '現場スタッフが自分の画面から出した申請です。承認・却下すると、本人の画面に結果が出ます。')}
+      ${inboxErrBox()}
+      <div class="of-bar"><div class="seg">${[['pending', `承認待ち（${pendingCount()}）`], ['approved', '承認'], ['rejected', '却下'], ['cancelled', '取り消し'], ['all', 'すべて']].map(([k, l]) => `<button data-lf="${k}" class="${leaveFilter === k ? 'on' : ''}" aria-pressed="${leaveFilter === k}">${l}</button>`).join('')}</div></div>
+      ${list}`;
   }
   function bindLeaves() {
     document.querySelectorAll('[data-lf]').forEach((b) => b.addEventListener('click', () => { leaveFilter = b.dataset.lf; route(); }));
     document.querySelectorAll('[data-dec]').forEach((b) => b.addEventListener('click', async () => {
+      if (Date.now() - leaveDoneAt < 800) return;   // 終わると次の人が同じ場所に上がってくる。続けて押された分で、次の人まで承認しない
       const raw = b.dataset.id; const id = isNaN(+raw) ? raw : +raw;
       const noteEl = document.querySelector(`[data-note="${CSS.escape(raw)}"]`);
       const pair = [...document.querySelectorAll(`[data-dec][data-id="${CSS.escape(raw)}"]`)];
@@ -623,7 +631,7 @@
         inboxSeq++;   // この前に始まった読み直しの結果は捨てる
         leaves = leaves.map((x) => (String(x.id) === raw ? { ...x, status: b.dataset.dec, admin_note: b.dataset.dec === 'cancelled' ? (note || cur.admin_note || '') : note } : x));
         try { leaves = await Store.listLeave(); } catch (e3) { /* 更新はできている。一覧は手元の内容で出す */ }
-        toast({ approved: '承認しました', rejected: '却下しました', cancelled: '取り消しました' }[b.dataset.dec]); updateBadge(); route();
+        toast({ approved: '承認しました', rejected: '却下しました', cancelled: '取り消しました' }[b.dataset.dec]); leaveDoneAt = Date.now(); updateBadge(); route();
       } catch (e) {
         alert('更新できませんでした: ' + e.message);
         try { leaves = await Store.listLeave(); updateBadge(); route(); } catch (e2) { pair.forEach((x) => { x.disabled = false; }); }   // 本人が取り消していた時などは、読み直して今の状態を出す
@@ -690,20 +698,33 @@
     const latest = srLatestPending(); const latestIds = new Set(latest.map((r) => String(r.id)));
     const rows = srFilter === 'pending' ? latest : reports.filter((r) => srFilter === 'all' || r.status === srFilter);
     const st = { pending: ['確認待ち', 'badge-warn'], applied: ['反映済み', 'badge-ok'], dismissed: ['見送り', 'badge-mute'] };
+    const card = (r) => {
+      const p = byId(r.staff_id); const d = r.data || {}; const act = r.status === 'pending' && latestIds.has(String(r.id)); const older = act ? srOlderPending(r).length : 0;
+      // 1項目＝1行。行のどこを押しても選べる（スマホでは、項目名とチェック → 今の内容 → 新しい内容 の順に縦に読む）
+      const items = SR_FIELDS.map(([k, label]) => { const nv = srNew(d, k); if (!nv) return null; const cv = srCurrent(p, k); const same = cv === nv || srAlready(p, d, k); const tag = act ? 'label' : 'div';
+        return { same, html: `<${tag} class="sr-row ${same ? 'is-same' : ''}">${act ? `<input type="checkbox" data-sr="${esc(r.id)}" data-key="${k}" ${same ? '' : 'checked'}>` : ''}<b class="sr-k">${label}</b>
+            <span class="sr-cur"><span class="vh">名鑑の今: </span>${cv ? esc(cv) : '<i>まだ入っていない</i>'}</span>${icon('r')}<span class="sr-new ${k === 'nameKm' ? 'km' : ''}"><span class="vh">申告の内容: </span>${esc(nv)}</span></${tag}>` }; }).filter(Boolean);
+      // 名鑑ともう同じ項目は、たたんでおく（直す所だけが見えるように）。全部同じ時と、終わった申告は、そのまま出す
+      const diff = items.filter((x) => !x.same); const same = items.filter((x) => x.same); const fold = act && diff.length && same.length;
+      return `
+        <section class="card of-rep ${act ? 'is-act' : ''}">
+          <header>${reqWho(r.staff_id, `${plainDay(isoLocalDay(r.created_at))}に送信`)}${srFilter === 'all' ? `<span class="badge ${st[r.status][1]}">${st[r.status][0]}</span>` : ''}${r.status === 'pending' && !act ? '<span class="badge badge-mute">古い申告（新しい申告あり）</span>' : ''}</header>
+          ${older ? `<p class="of-hint">${icon('info')}<span>これより古い申告が ${older}件あります。この申告を反映・見送りすると、一緒に見送りになります。</span></p>` : ''}
+          <div class="sr-th" aria-hidden="true"><span>項目</span><span>名鑑の今</span><span>申告の内容</span></div>
+          ${(fold ? diff : items).map((x) => x.html).join('')}
+          ${fold ? `<details class="sr-fold"><summary>名鑑にもう入っている項目（${same.length}）${icon('d')}</summary>${same.map((x) => x.html).join('')}</details>` : ''}
+          ${act ? `<div class="sr-act"><button class="btn" data-srd="${esc(r.id)}">見送る</button><button class="btn btn-gold" data-sra="${esc(r.id)}">選んだ<span data-srn="${esc(r.id)}">${diff.length}</span>項目を名鑑に反映</button></div>` : ''}
+        </section>`;
+    };
+    const list = rows.length ? `<div class="of-cards">${rows.map(card).join('')}</div>`
+      : inboxErr ? ui.empty('alert', '申告を読めませんでした', 'インターネットを確かめて、画面を開き直してください。')
+      : srFilter === 'pending' ? ui.empty('checkc', '確認待ちの申告はありません', '現場スタッフが「自分のこと」を送ると、ここに出ます。')
+      : ui.empty('pencil', '該当する申告はありません');
     return `
-      <div class="page-head"><div><h1 class="page-title">自己申告</h1><p class="page-sub">現場スタッフが自分の画面の「自分のこと」から送った内容です。名鑑に入れる項目を選んで「反映」してください。クメール語で書かれていることがあります。</p></div></div>
+      ${ui.pageHead('自己申告', '現場スタッフが自分の画面の「自分のこと」から送った内容です。名鑑に入れる項目を選んで「反映」してください。クメール語で書かれていることがあります。')}
       ${inboxErrBox()}
-      <div class="toolbar"><div class="seg">${[['pending', `確認待ち（${srLatestPending().length}）`], ['applied', '反映済み'], ['dismissed', '見送り'], ['all', 'すべて']].map(([k, l]) => `<button data-srf="${k}" class="${srFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      ${rows.length ? `<div class="stack">${rows.map((r) => { const p = byId(r.staff_id); const d = r.data || {}; const act = r.status === 'pending' && latestIds.has(String(r.id)); const older = act ? srOlderPending(r).length : 0; return `
-        <section class="card card-pad">
-          <div class="leave-who">${p ? avatar(p, 'av-40') : ''}<div><b>${esc(p ? (p.nickname || p.nameEn) : r.staff_id)}</b> <span class="badge ${st[r.status][1]}">${st[r.status][0]}</span>${r.status === 'pending' && !act ? ' <span class="badge badge-mute">古い申告（新しい申告あり）</span>' : ''}<div class="lr-sub">${fmtDate(isoLocalDay(r.created_at))} に送信${older ? ` ・ これより古い申告が ${older}件あります（この申告を反映・見送りすると、一緒に見送りになります）` : ''}</div></div></div>
-          <table class="sr-table"><thead><tr><th>項目</th><th>名鑑の今</th><th>申告の内容</th><th>${act ? '反映' : ''}</th></tr></thead><tbody>
-          ${SR_FIELDS.map(([k, label]) => { const nv = srNew(d, k); if (!nv) return ''; const cv = srCurrent(p, k); const same = cv === nv || srAlready(p, d, k); return `
-            <tr class="${same ? 'same' : ''}"><th>${label}</th><td class="cur">${esc(cv || '—')}</td><td class="new ${['nameKm'].includes(k) ? 'km' : ''}">${esc(nv)}</td>
-            <td>${act ? `<input type="checkbox" data-sr="${esc(r.id)}" data-key="${k}" ${same ? '' : 'checked'}>` : ''}</td></tr>`; }).join('')}
-          </tbody></table>
-          ${act ? `<div class="sr-act"><button class="btn" data-srd="${esc(r.id)}">見送る</button><button class="btn btn-gold" data-sra="${esc(r.id)}">選んだ項目を名鑑に反映</button></div>` : ''}
-        </section>`; }).join('')}</div>` : '<div class="card card-pad empty">該当する申告はありません。</div>'}`;
+      <div class="of-bar"><div class="seg">${[['pending', `確認待ち（${latest.length}）`], ['applied', '反映済み'], ['dismissed', '見送り'], ['all', 'すべて']].map(([k, l]) => `<button data-srf="${k}" class="${srFilter === k ? 'on' : ''}" aria-pressed="${srFilter === k}">${l}</button>`).join('')}</div></div>
+      ${list}`;
   }
   // 申告を名鑑のカルテに入れる（家族は、名前も誕生日も空の「同じ続柄」の行があればそこを埋め、なければ足す）
   function applyReport(p, d, keys) {
@@ -741,6 +762,9 @@
   function bindReports() {
     document.querySelectorAll('[data-srf]').forEach((b) => b.addEventListener('click', () => { srFilter = b.dataset.srf; route(); }));
     const idOf = (raw) => (isNaN(+raw) ? raw : +raw);
+    document.querySelectorAll('[data-sr]').forEach((c) => c.addEventListener('change', () => { // ボタンの「選んだ○項目」
+      const n = document.querySelector(`[data-srn="${CSS.escape(c.dataset.sr)}"]`); if (n) n.textContent = document.querySelectorAll(`[data-sr="${CSS.escape(c.dataset.sr)}"]:checked`).length;
+    }));
     document.querySelectorAll('[data-sra]').forEach((b) => b.addEventListener('click', async () => {
       const r = reports.find((x) => String(x.id) === b.dataset.sra); const p = r && byId(r.staff_id);
       if (!r || !p) { alert('スタッフが見つかりません。'); return; }
@@ -762,225 +786,193 @@
 
   // ---------- 画面: 個人カルテ ----------
   let profileTab = 'basic';
+  // [合言葉, 名前, スマホでの短い名前]。短くして、7つとも画面の中に入れる
+  const PF_TABS = [['basic', '基本情報', '基本'], ['career', '職務経歴・夢', '経歴'], ['learn', '資格・学び', '学び'], ['work', '勤務・休み', '勤務'],
+    ['bday', '誕生日・好きなもの', '誕生日'], ['events', 'できごと・ケア', 'ケア'], ['notes', '面談メモ', '面談']];
   // ---------- 会社の端末（2026-12-07） ----------
-  const findMyBadge = (v) => v === 'オン' ? '<span class="badge badge-ok">オン</span>' : v === 'オフ' ? '<span class="badge badge-warn">オフ</span>' : `<span class="badge">${esc(v || '未確認')}</span>`;
+  const findMyBadge = (v) => v === 'オン' ? '<span class="badge badge-ok">オン</span>' : v === 'オフ' ? '<span class="badge badge-warn">オフ</span>' : `<span class="badge badge-mute">${esc(v || '未確認')}</span>`;
+  // PC は表、スマホは1台ずつの形（見出しは data-l から出す）
   function deviceTable(rows, withWho) {
-    if (!rows.length) return '<p class="empty">登録なし。「編集」の「会社の端末」から足せます。</p>';
     const sorted = [...rows].sort((a, b) => (!!a.returned - !!b.returned) || String(a.no || '').localeCompare(String(b.no || '')));
-    return `<div class="table-wrap"><table class="tbl"><thead><tr><th>番号</th>${withWho ? '<th>持っている人</th>' : ''}<th>機種</th><th>シリアル</th><th>電話</th><th>Apple アカウント</th><th>「探す」</th><th>渡した日</th><th>メモ</th></tr></thead><tbody>
-      ${sorted.map((r) => `<tr${r.returned ? ' style="opacity:.55"' : ''}><td><b>${esc(r.no || '—')}</b></td>${withWho ? `<td><a href="#/staff/${esc(r._id)}">${esc(r._who)}</a></td>` : ''}<td>${esc(r.model || '—')}</td><td class="num">${esc(r.serial || '—')}</td><td class="num">${esc(r.phone || '—')}</td><td>${esc(r.appleId || '—')}</td><td>${findMyBadge(r.findMy)}</td><td>${r.handed ? fmtDate(r.handed) : '—'}${r.returned ? `<div class="lr-sub">${fmtDate(r.returned)} に返却</div>` : ''}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
+    const td = (l, v, c = '') => `<td data-l="${l}" class="${c}${v === '—' ? ' is-none' : ''}">${v}</td>`;
+    return `<div class="card table-wrap"><table class="tbl dv-tbl"><thead><tr><th>端末</th>${withWho ? '<th>持っている人</th>' : ''}<th>「探す」</th><th>電話</th><th>Apple アカウント</th><th>渡した日</th><th>メモ</th></tr></thead><tbody>
+      ${sorted.map((r) => `<tr${r.returned ? ' class="is-back"' : ''}><td class="dv-n"><b>${esc(r.no || '番号なし')}</b><small>${esc(r.model || '機種は未登録')}</small>${r.serial ? `<small class="num">シリアル ${esc(r.serial)}</small>` : ''}</td>${withWho ? td('持っている人', `<a href="#/staff/${esc(r._id)}">${esc(r._who)}</a>`) : ''}${td('「探す」', findMyBadge(r.findMy))}${td('電話', esc(r.phone || '—'), 'num')}${td('Apple アカウント', esc(r.appleId || '—'))}${td('渡した日', `${r.handed ? fmtDate(r.handed) : '—'}${r.returned ? `<small>${fmtDate(r.returned)} に返却</small>` : ''}`)}${td('メモ', esc(r.note || '—'), 'wrap')}</tr>`).join('')}
       </tbody></table></div>`;
   }
   function viewDevices() {
     const rows = [];
     staff.forEach((p) => (p.devices || []).forEach((d) => rows.push({ ...d, _id: p.id, _who: p.nickname || p.nameEn })));
+    const head = ui.pageHead('会社の端末', 'だれがどの端末を持っているか。パスワードはここに書きません。');
+    if (!rows.length) return head + ui.empty('phone', '端末はまだ登録されていません', 'スタッフのカルテを開き、「編集」の「会社の端末」から足せます。', '<a class="btn" href="#/staff">スタッフを選ぶ</a>');
     const out = rows.filter((r) => !r.returned);
     // 同じ Apple アカウントが2台以上に入っていたら知らせる（「探す」で同じ人の物に見え、写真・連絡先も混ざる）
     const seen = {}; out.forEach((r) => { const k = String(r.appleId || '').trim().toLowerCase(); if (k) (seen[k] = seen[k] || []).push(r); });
     const dup = Object.keys(seen).filter((k) => seen[k].length > 1);
     const offOrUnknown = out.filter((r) => r.findMy !== 'オン');
-    return `
-      <div class="page-head"><h1 class="page-title">会社の端末</h1></div>
-      <p class="page-sub">だれがどの端末を持っているか。返してもらった端末は薄く表示します。パスワードはここに書きません。</p>
-      ${dup.length ? `<div class="memo" style="border-color:var(--warn);background:var(--warn-soft)"><b>同じ Apple アカウントが複数の端末に入っています:</b> ${dup.map((k) => `${esc(k)}（${seen[k].map((r) => esc(r.no || '番号なし') + '・' + esc(r._who)).join(' / ')}）`).join('、')}。1台に1つずつにしてください。</div>` : ''}
-      ${offOrUnknown.length ? `<div class="memo"><b>「探す」がオンになっていない端末:</b> ${offOrUnknown.map((r) => esc(r.no || '番号なし') + '・' + esc(r._who)).join('、')}</div>` : ''}
-      <section class="card card-pad" style="margin-top:12px">${deviceTable(rows, true)}</section>`;
+    const name = (r) => `${esc(r.no || '番号なし')}・${esc(r._who)}`;
+    return `${head}
+      ${dup.length ? `<p class="pf-say is-warn">${icon('alert')}<span><b>同じ Apple アカウントが、2台以上に入っています</b>${dup.map((k) => `${esc(k)}（${seen[k].map(name).join(' ／ ')}）`).join('、')}。1台に1つずつにしてください。</span></p>` : ''}
+      ${offOrUnknown.length ? `<p class="pf-say">${icon('info')}<span><b>「探す」がオンになっていない端末</b>${offOrUnknown.map(name).join('、')}</span></p>` : ''}
+      <p class="count-note">渡している端末 <b>${out.length}</b>台${rows.length > out.length ? `・返してもらった端末 ${rows.length - out.length}台` : ''}</p>
+      ${deviceTable(rows, true)}
+      <p class="pf-note">足す時・直す時は、その人のカルテの「編集」から。</p>`;
   }
 
   function viewProfile(id) {
     const p = byId(id);
-    if (!p) return `<div class="card card-pad">スタッフが見つかりません。<a href="#/staff">一覧へ戻る</a></div>`;
+    if (!p) return ui.empty('people', 'スタッフが見つかりません', '', '<a class="btn" href="#/staff">スタッフ一覧へ</a>');
     const d = daysToBirthday(p.birthday);
     const langs = p.languages || {};
-    const tabBtn = (k, label) => `<button data-tab="${k}" class="${profileTab === k ? 'on' : ''}">${label}</button>`;
     const panel = (k, html) => `<div class="tab-panel" data-panel="${k}" ${profileTab === k ? '' : 'hidden'}>${html}</div>`;
+    const card = (title, html, cls = '') => `<section class="card pf-card ${cls}"><h2>${title}</h2>${html}</section>`;
+    // 入っている項目だけを並べ、空の項目は「まだ入っていない項目」の1行にまとめる（空の箱を並べない）
+    const kvCard = (title, rows, miss) => {
+      const have = rows.filter(([label, v]) => { if (!v) miss.push(label); return v; });
+      return have.length ? card(title, `<dl class="pf-kv">${have.map(([label, v]) => `<div><dt>${label}</dt><dd>${v}</dd></div>`).join('')}</dl>`) : '';
+    };
+    const missLine = (items, hint = '') => (items.length ? `<div class="pf-miss">${icon('info')}<p><b>まだ入っていない項目</b>${dotList(items)}${hint ? `<small>${hint}</small>` : ''}</p><a class="btn btn-sm" href="#/edit/${esc(p.id)}">入れる</a></div>` : '');
 
-    const dreamsSorted = [...(p.dreams || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    // ---------- 基本情報（年齢・勤続・役職・雇用・状態は、上の黒い枠にあるので、ここでは繰り返さない） ----------
+    const dreamsSorted = byDateDesc(p.dreams);
     const latestDream = dreamsSorted[0];
+    const miss = [];
+    if (!p.nameKm) miss.push('クメール語の名前');
+    if (!p.nickname) miss.push('日本語の呼び名');
+    const em = p.emergency || {};
+    const pay = `${p.salary ? `<b>${esc(p.salary)}$</b>` : ''}${salaryCheckNote(p)}${(p.salaryHistory || []).length ? `<small>${byDateDesc(p.salaryHistory).map((h) => `${esc(h.date ? fmtDate(h.date) : '—')}〜 ${esc(h.amount)}$${h.note ? '（' + esc(h.note) + '）' : ''}`).join('<br>')}</small>` : ''}`;
+    const me = kvCard('本人のこと', [
+      ['生年月日', p.birthday ? esc(/^\d{4}$/.test(p.birthday) ? bdText(p.birthday) : '') || fmtDate(p.birthday) : ''],
+      ['出身地', p.birthplace || p.hometown ? `${esc(p.birthplace || '')}${p.hometown ? `<small>${esc(p.hometown)}</small>` : ''}` : ''],
+      ['性別', esc(p.gender || '')],
+      ...(p.family ? [['家族のメモ', esc(p.family)]] : []),
+    ], miss);
+    const job = kvCard('仕事のこと', [
+      ['入社日', p.joinDate ? fmtDate(p.joinDate) : ''],
+      ['できる作業', (p.skills || []).length ? `<span class="tc">${p.skills.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</span>` : ''],
+      ['給与（月）', pay],
+    ], miss);
+    const tel = kvCard('連絡先', [
+      ['電話', esc(p.phone || '')],
+      ['Telegram', esc(p.telegram || '')],
+      ['住まい', esc(p.address || '')],
+      ['緊急連絡先', em.name || em.phone ? `${esc(em.name || '名前は未登録')}（${esc(em.relation || '—')}）<small>${esc(em.phone || '')}</small>` : ''],
+    ], miss);
+    const anyLang = LANGS.some(([k]) => +(langs[k] || 0));
+    if (!anyLang) miss.push('ことば');
+    const lang = anyLang ? card('ことば', `<dl class="pf-kv">${LANGS.map(([k, label]) => { const lv = +(langs[k] || 0); return `<div><dt>${label}</dt><dd class="lv">${[1, 2, 3].map((i) => `<i class="${i <= lv ? 'on' : ''}"></i>`).join('')}<span>${LANG_LV[lv]}</span></dd></div>`; }).join('')}</dl>`) : '';
+    const fam = p.familyMembers || [], dev = p.devices || [];
+    const maps = [['今の住まいの地図', p.homeLocation], ['実家（村）の地図', p.villageLocation]];
+    maps.forEach(([label, l]) => { if (!hasLoc(l)) miss.push(label); });
+    if (!fam.length) miss.push('家族（奥さん・子ども・両親など）');
+    if (!dev.length) miss.push('会社の端末');
+    const mapHtml = maps.filter(([, l]) => hasLoc(l)).map(([label, l]) => card(label, locMap(l))).join('');
     const basic = `
-      ${latestDream ? `<div class="dream-hero"><div class="dream-label">今後の夢・これからどうしたいか<span>${fmtDate(latestDream.date)} に聞いた</span></div><div class="dream-text">「${esc(latestDream.text)}」</div></div>` : ''}
-      <div class="two-col">
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>本人のこと</h2>
-          <dl class="kv">
-            <dt>クメール語表記</dt><dd class="km">${esc(p.nameKm || '—')}</dd>
-            <dt>日本語の呼び名</dt><dd>${esc(p.nickname || '—')}</dd>
-            <dt>英語表記</dt><dd>${esc(p.nameEn)}</dd>
-            <dt>生年月日</dt><dd>${fmtDate(p.birthday)}（${age(p.birthday) ?? '—'}歳）</dd>
-            <dt>出身地</dt><dd><b>${esc(p.birthplace || '—')}</b>${p.hometown ? ` ・ ${esc(p.hometown)}` : ''}</dd>
-            <dt>家族のメモ</dt><dd>${esc(p.family || '—')}</dd>
-            <dt>性別</dt><dd>${esc(p.gender || '—')}</dd>
-          </dl></section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>仕事のこと</h2>
-          <dl class="kv">
-            <dt>役職</dt><dd>${esc(p.role || '—')}</dd>
-            <dt>雇用形態</dt><dd>${esc(p.employment || '—')}</dd>
-            <dt>状態</dt><dd>${statusBadge(p.status)}</dd>
-            <dt>入社日</dt><dd>${fmtDate(p.joinDate)}（勤続 ${tenure(p.joinDate)}）</dd>
-            <dt>できる作業</dt><dd>${(p.skills || []).map((s) => `<span class="chip chip-gold">${esc(s)}</span>`).join('') || '—'}</dd>
-            <dt>給与（月）</dt><dd>${salaryCheckNote(p)}${p.salary ? `<b>${esc(p.salary)}$</b>` : '—'}${(p.salaryHistory || []).length ? `<div class="lr-sub">${[...p.salaryHistory].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((h) => `${esc(h.date ? fmtDate(h.date) : '—')}〜 ${esc(h.amount)}$${h.note ? '（' + esc(h.note) + '）' : ''}`).join('<br>')}</div>` : ''}</dd>
-          </dl></section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>連絡先</h2>
-          <dl class="kv">
-            <dt>電話</dt><dd>${esc(p.phone || '—')}</dd>
-            <dt>Telegram</dt><dd>${esc(p.telegram || '—')}</dd>
-            <dt>住まい</dt><dd>${esc(p.address || '—')}</dd>
-            <dt>緊急連絡先</dt><dd>${p.emergency && p.emergency.name ? `${esc(p.emergency.name)}（${esc(p.emergency.relation || '—')}）<br>${esc(p.emergency.phone || '')}` : '—'}</dd>
-          </dl></section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>ことば</h2>
-          ${LANGS.map(([k, label]) => { const lv = +(langs[k] || 0); return `
-            <div class="lang-bar"><span class="ln">${label}</span>
-            <div class="dots">${[1, 2, 3].map((i) => `<i class="${i <= lv ? 'on' : ''}"></i>`).join('')}</div>
-            <span class="lv">${LANG_LV[lv]}</span></div>`; }).join('')}
-        </section>
-      </div>
-      <div class="two-col" style="margin-top:16px">
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>今の住まい（地図）</h2>${locMap(p.homeLocation)}</section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>実家（村）</h2>${locMap(p.villageLocation)}</section>
-      </div>
-      <section class="card card-pad" style="margin-top:16px"><h2 class="card-title"><span class="mark"></span>家族</h2>
-        ${(p.familyMembers || []).length ? `<div class="fam-list">${p.familyMembers.map((f) => { const fd = daysToBirthday(f.birthday); return `
-          <div class="fam-item">
-            <span class="chip chip-gold">${esc(f.relation || '家族')}</span>
-            <div class="fam-body"><b>${esc(f.name || '名前未確認')}</b> ・ ${esc(ageText(f.birthday))}
-              <div class="lr-sub">${esc(bdText(f.birthday))}${fd != null && fd <= 60 ? ` ・ 誕生日まであと${fd}日` : ''}${f.note ? ` ・ ${esc(f.note)}` : ''}</div></div>
-          </div>`; }).join('')}</div>` : '<p class="empty">まだ登録がありません。「編集」から、奥さん・子ども・両親などを1人ずつ足せます。</p>'}
-      </section>
-      <section class="card card-pad" style="margin-top:16px"><h2 class="card-title"><span class="mark"></span>会社の端末</h2>
-        ${deviceTable(p.devices || [], false)}
-      </section>`;
+      ${latestDream ? `<div class="pf-dream"><p>今後の夢・これからどうしたいか<span>${fmtDate(latestDream.date)} に聞いた</span></p><blockquote>「${esc(latestDream.text)}」</blockquote></div>` : ''}
+      <div class="pf-two"><div class="pf-col">${me}${tel}</div><div class="pf-col">${job}${lang}</div></div>
+      ${fam.length ? card('家族', `<ul class="rec is-fam">${fam.map((f) => { const fd = daysToBirthday(f.birthday); return recRow(esc(f.relation || '家族'), `${esc(f.name || '名前は未確認')}<small>${esc(ageText(f.birthday))}</small>`, `${bdText(f.birthday)}${f.note ? `・${esc(f.note)}` : ''}`, fd != null && fd <= NEAR ? `<b>${fd === 0 ? '今日 誕生日' : `誕生日まであと${fd}日`}</b>` : ''); }).join('')}</ul>`) : ''}
+      ${dev.length ? `<h2 class="sec-head">会社の端末</h2>${deviceTable(dev, false)}` : ''}
+      ${mapHtml ? `<div class="pf-maps">${mapHtml}</div>` : ''}
+      ${missLine(miss)}
+      ${AI_ON ? `<div class="pf-ai" id="aiSummary">${icon('spark')}<p><b>AI のまとめ</b>${CLOUD ? '' : '<small>見本</small>'}<span>経歴・面談メモ・夢から、人物像と「次の面談で聞くとよいこと」を出します。</span></p><button class="btn btn-sm" id="aiSumBtn">カルテを要約する</button><div id="aiSumOut" class="ai-out"></div></div>` : ''}`;
 
+    // ---------- 資格・学び ----------
+    const quals = (p.qualifications || []).map((q) => recRow(fmtDate(q.date), esc(q.name), esc(q.note || '')));
+    const edu = (p.education || []).map((e) => recRow(esc(e.period || '—'), esc(e.school), esc(e.note || '')));
+    const trs = byDateDesc(p.trainings).map((t) => recRow(fmtDate(t.date), esc(t.title), `教えた人 ${esc(t.by || '—')}`, resultBadge(t.result)));
     const learn = `
-      <div class="two-col">
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>資格・免許・修了証</h2>
-          ${(p.qualifications || []).length ? `<ul class="timeline">${p.qualifications.map((q) => `
-            <li><div class="tl-date">${fmtDate(q.date)}</div><div class="tl-title">${esc(q.name)}</div>${q.note ? `<div class="tl-sub">${esc(q.note)}</div>` : ''}</li>`).join('')}</ul>`
-            : '<p class="empty">登録なし</p>'}
-        </section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>学歴</h2>
-          ${(p.education || []).length ? `<ul class="timeline">${p.education.map((e) => `
-            <li><div class="tl-date">${esc(e.period || '—')}</div><div class="tl-title">${esc(e.school)}</div>${e.note ? `<div class="tl-sub">${esc(e.note)}</div>` : ''}</li>`).join('')}</ul>`
-            : '<p class="empty">登録なし</p>'}
-        </section>
-      </div>
-      <section class="card card-pad" style="margin-top:16px"><h2 class="card-title"><span class="mark"></span>社内の研修・教育の記録</h2>
-        ${(p.trainings || []).length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>日付</th><th>内容</th><th>教えた人</th><th>結果</th></tr></thead><tbody>
-          ${[...p.trainings].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((t) => `<tr><td>${fmtDate(t.date)}</td><td>${esc(t.title)}</td><td>${esc(t.by || '—')}</td><td>${t.result ? `<span class="chip chip-gold">${esc(t.result)}</span>` : '—'}</td></tr>`).join('')}
-          </tbody></table></div>` : '<p class="empty">記録なし</p>'}
-      </section>`;
+      <div data-train-card="${esc(p.id)}">${trainCard(p.id)}</div>
+      ${recCard('社内の研修・教育の記録', trs)}
+      <div class="pf-two">${recCard('資格・免許・修了証', quals)}${recCard('学歴', edu)}</div>
+      ${missLine([!trs.length && '社内の研修', !quals.length && '資格・免許・修了証', !edu.length && '学歴'].filter(Boolean))}`;
 
+    // ---------- 職務経歴・夢 ----------
+    const dreamRows = dreamsSorted.map((x) => recRow(`${fmtDate(x.date)}<small>に聞いた</small>`, '', esc(x.text)));
+    const after = byDateDesc(p.careerAfter).map((c) => recRow(`${fmtDate(c.date)}〜`, esc(c.role), esc(c.duty || '')));
+    const before = (p.careerBefore || []).map((c) => recRow(esc(c.period || '—'), esc(c.company), esc(c.duty || '')));
     const career = `
-      <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>今後の夢・これからどうしていきたいか</h2>
-        ${dreamsSorted.length ? dreamsSorted.map((d) => `<div class="memo"><div class="memo-meta">${fmtDate(d.date)} に聞いた</div>${esc(d.text)}</div>`).join('')
-          : '<p class="empty">まだ聞けていません。面談のときに聞いて「編集」から書き足してください。</p>'}
-      </section>
-      <div class="two-col" style="margin-top:16px">
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>入社してからの職務</h2>
-          ${(p.careerAfter || []).length ? `<ul class="timeline">${[...p.careerAfter].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((c) => `
-            <li><div class="tl-date">${fmtDate(c.date)}〜</div><div class="tl-title">${esc(c.role)}</div>${c.duty ? `<div class="tl-sub">${esc(c.duty)}</div>` : ''}</li>`).join('')}</ul>`
-            : '<p class="empty">登録なし</p>'}
-        </section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>入社前の経歴</h2>
-          ${(p.careerBefore || []).length ? `<ul class="timeline">${p.careerBefore.map((c) => `
-            <li><div class="tl-date">${esc(c.period || '—')}</div><div class="tl-title">${esc(c.company)}</div>${c.duty ? `<div class="tl-sub">${esc(c.duty)}</div>` : ''}</li>`).join('')}</ul>`
-            : '<p class="empty">登録なし</p>'}
-        </section>
-      </div>`;
+      ${recCard('今後の夢・これからどうしていきたいか', dreamRows)}
+      <div class="pf-two">${recCard('入社してからの職務', after)}${recCard('入社前の経歴', before)}</div>
+      ${missLine([!dreamRows.length && '今後の夢', !after.length && '入社してからの職務', !before.length && '入社前の経歴'].filter(Boolean), dreamRows.length ? '' : '夢は、面談のときに聞いて書き足してください。')}`;
 
-    // 勤務・休み（中身は loadWork が後から入れる。本番=勤怠の写し、デモ=仮の数字）
+    // ---------- 勤務・休み（中身は loadWork が後から入れる。本番=勤怠の写し、デモ=仮の数字） ----------
     const myLeaves = leaves.filter((r) => r.staff_id === p.id && r.status !== 'cancelled');
-    const workTab = `<div id="workBox"><p class="empty">読み込み中…</p></div>
-      <section class="card card-pad" style="margin-top:16px"><h2 class="card-title"><span class="mark"></span>休暇申請の記録</h2>
-        ${myLeaves.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>期間</th><th>種類</th><th>理由</th><th>結果</th></tr></thead><tbody>
-          ${myLeaves.map((r) => `<tr><td>${fmtDate(r.start_date)}${r.end_date !== r.start_date ? '〜' + fmtDate(r.end_date) : ''}（${leaveSpan(r)}）</td><td>${esc(LEAVE_KIND[r.kind] || r.kind)}</td><td>${esc(r.reason || '—')}</td><td>${leaveBadge(r.status)}</td></tr>`).join('')}
-          </tbody></table></div>` : '<p class="empty">申請はまだありません。</p>'}
-      </section>`;
+    const workTab = `<div id="workBox"><div class="skeleton-list"><i></i><i></i></div></div>
+      ${myLeaves.length ? recCard('休暇申請の記録', myLeaves.map((r) => recRow(`${fmtDate(r.start_date)}${r.end_date !== r.start_date ? `<small>〜 ${fmtDate(r.end_date)}</small>` : ''}`, `${esc(LEAVE_KIND[r.kind] || r.kind)}（${leaveSpan(r)}）`, esc(r.reason || ''), leaveBadge(r.status)))) : '<p class="pf-note">休暇の申請はまだありません。</p>'}`;
 
-    // AI 要約（基本情報タブの上）
-    const aiBox = `<section class="card card-pad ai-card" id="aiSummary">
-        <div class="ai-head"><h2 class="card-title" style="margin:0"><span class="ai-mark">✦</span>AI のまとめ</h2>
-        <button class="btn btn-sm btn-dark" id="aiSumBtn">カルテを要約する</button></div>
-        <div id="aiSumOut" class="ai-out"><p class="empty">押すと、経歴・面談メモ・夢から人物像と「次の面談で聞くとよいこと」を出します。</p></div>
-      </section>`;
-
+    // ---------- 誕生日・好きなもの ----------
+    const near = d != null && d <= NEAR, nextAge = d == null ? null : age(p.birthday) + (d === 0 ? 0 : 1);
+    const md = d == null ? '' : fmtDate(p.birthday).replace(/^\d+年/, '');
+    const bd = d == null ? (p.birthday ? `${bdText(p.birthday)}<small>月と日が分かると、近づいた時に知らせます</small>` : '') : near ? `<span class="bd-near">${d === 0 ? '今日' : `あと${d}日`}</span>${md}・${nextAge}歳に` : `${md}・${nextAge}歳に<small>あと${d}日</small>`;
+    const bdMiss = [];
+    const bdCard = kvCard('誕生日と好きなもの', [['次の誕生日', bd], ['好きなもの', esc(p.likes || '')]], bdMiss);
+    const gifts = [...(p.gifts || [])].sort((a, b) => String(b.year).localeCompare(String(a.year))).map((g) => recRow(`${esc(g.year)}年`, esc(g.item)));
+    if (!gifts.length) bdMiss.push('これまでのプレゼント');
     const bday = `
-      <div class="two-col">
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>次の誕生日</h2>
-          ${p.birthday ? `<div class="bd-hero"><div class="bd-num">${d === 0 ? '今日！' : 'あと' + d + '日'}</div>
-            <div>${fmtDate(p.birthday).replace(/^\d+年/, '')}<br><span style="color:var(--ink-3)">${age(p.birthday) + (d === 0 ? 0 : 1)}歳になります</span></div></div>` : '<p class="empty">誕生日が未登録です</p>'}
-          <dl class="kv" style="margin-top:14px"><dt>好きなもの</dt><dd>${esc(p.likes || '未登録（会話で聞いておくとプレゼント選びに役立ちます）')}</dd></dl>
-        </section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>これまでのプレゼント</h2>
-          ${(p.gifts || []).length ? `<ul class="timeline">${[...p.gifts].sort((a, b) => String(b.year).localeCompare(String(a.year))).map((g) => `<li><div class="tl-date">${esc(g.year)}年</div><div class="tl-title">${esc(g.item)}</div></li>`).join('')}</ul>` : '<p class="empty">まだありません。贈ったら「編集」から記録してください（同じ物を2回贈らないため）。</p>'}
-        </section>
-      </div>
-      ${AI_ON ? `<section class="card card-pad ai-card" style="margin-top:16px">
-        <div class="ai-head"><h2 class="card-title" style="margin:0"><span class="ai-mark">✦</span>AI のプレゼント案</h2>
-        <button class="btn btn-sm btn-dark" id="aiGiftBtn">案を出す</button></div>
-        <div id="aiGiftOut" class="ai-out"><p class="empty">好きなものと過去のプレゼントから、プノンペンで買える候補を出します。</p></div>
-      </section>` : ''}`;
+      <div class="pf-two">${bdCard}${recCard('これまでのプレゼント', gifts)}</div>
+      ${missLine(bdMiss, [!p.likes && '好きなものは、会話で聞いておくとプレゼント選びに役立ちます。', !gifts.length && 'プレゼントは、同じ物を2回贈らないために、贈ったら書いておきます。'].filter(Boolean).join('<br>'))}
+      ${AI_ON ? `<div class="pf-ai">${icon('spark')}<p><b>AI のプレゼント案</b>${CLOUD ? '' : '<small>見本</small>'}<span>好きなものと過去のプレゼントから、プノンペンで買える候補を出します。</span></p><button class="btn btn-sm" id="aiGiftBtn">案を出す</button><div id="aiGiftOut" class="ai-out"></div></div>` : ''}`;
 
-    // できごと・ケアの記録（病気・ケガ・お金の貸し借り・お祝い・家族のことなど。日本メンバーだけが見る）
-    const evs = [...(p.events || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    // ---------- できごと・ケアの記録（病気・ケガ・お金の貸し借り・お祝い・家族のことなど。日本メンバーだけが見る） ----------
+    const evs = byDateDesc(p.events);
     const owed = evs.filter((e) => e.kind === 'お金の貸し借り' && (e.repay === '未返済' || e.repay === '一部返済'));
     const owedSum = owed.reduce((t, e) => t + (+e.amount || 0) - (+e.repaid || 0), 0);
     const evLink = (u) => (/^https:\/\//.test(u || '') ? ` <a href="${esc(u)}" target="_blank" rel="noopener">証拠を開く</a>` : '');
+    const repay = (e) => (!e.repay ? '' : e.repay === '返済済み' || e.repay === '返済なし' ? `<span class="badge badge-ok">${esc(e.repay)}</span>` : `<span class="badge badge-warn">${esc(e.repay)}${e.repaid ? '（' + esc(e.repaid) + '$ 返済）' : ''}</span>`);
+    const evNote = `<p class="pf-sub is-lock">${icon('lock')}病気・ケガ、お金の貸し借り、お祝いや支援、家族のことなど。日本メンバーだけが見ます。</p>`;
     const events = `
-      <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>できごと・ケアの記録</h2>
-        <p class="page-sub" style="margin:-6px 0 12px">病気・ケガ、お金の貸し借り、お祝いや支援、家族のことなどを日付つきで残します。日本メンバーだけが見ます。</p>
-        ${owed.length ? `<div class="memo" style="border-color:var(--warn);background:var(--warn-soft)"><b>返済待ちの貸付: ${owedSum.toFixed(2)}$</b>（${owed.length}件）</div>` : ''}
-        ${evs.length ? `<ul class="timeline">${evs.map((e) => `
-          <li><div class="tl-date">${fmtDate(e.date)}</div>
-            <div class="tl-title"><span class="chip">${esc(e.kind || 'その他')}</span>${esc(e.title || '')}${e.amount ? ` <span class="chip chip-gold">${esc(e.amount)}$</span>` : ''}${e.repay ? ` ${e.repay === '返済済み' || e.repay === '返済なし' ? `<span class="badge badge-ok">${esc(e.repay)}</span>` : `<span class="badge badge-warn">${esc(e.repay)}${e.repaid ? '（' + esc(e.repaid) + '$ 返済）' : ''}</span>`}` : ''}</div>
-            ${e.detail || e.link ? `<div class="tl-sub">${esc(e.detail || '')}${evLink(e.link)}</div>` : ''}</li>`).join('')}</ul>`
-          : '<p class="empty">記録はまだありません。「編集」から書き足してください。</p>'}
-      </section>`;
+      ${owed.length ? `<p class="pf-say is-warn">${icon('alert')}<span><b>返済待ちの貸付 ${owedSum.toFixed(2)}$（${owed.length}件）</b></span></p>` : ''}
+      ${recCard('できごと・ケアの記録', evs.map((e) => recRow(`${fmtDate(e.date)}<small>${esc(e.kind || 'その他')}</small>`, esc(e.title || ''), `${esc(e.detail || '')}${evLink(e.link)}`, `${e.amount ? `<b>${esc(e.amount)}$</b>` : ''}${repay(e)}`)), evNote)
+        || ui.empty('heart', '記録はまだありません', '病気・ケガ、お金の貸し借り、お祝いや支援、家族のことなどを、日付つきで残します。日本メンバーだけが見ます。', `<a class="btn" href="#/edit/${esc(p.id)}">書き足す</a>`)}`;
 
+    // ---------- 面談メモ ----------
+    const noteRows = byDateDesc(p.notes).map((n) => recRow(`${fmtDate(n.date)}<small>${esc(n.by || '—')}</small>`, n.kind ? `<span class="chip">${esc(n.kind)}</span>` : '', esc(n.text)));
     const notes = `
-      <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>面談・気づきのメモ</h2>
-        <p class="page-sub" style="margin:-6px 0 12px">日本メンバーだけが見るメモです。</p>
-        ${(p.notes || []).length ? [...p.notes].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((n) => `
-          <div class="memo"><div class="memo-meta">${n.kind ? `<span class="chip chip-gold">${esc(n.kind)}</span>` : ''}${fmtDate(n.date)} ・ ${esc(n.by || '—')}</div>${esc(n.text)}</div>`).join('') : '<p class="empty">メモはまだありません。</p>'}
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <input id="quickNote" placeholder="メモを書き足す（例: 遅刻が続いたので声をかけた）" style="flex:1;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px">
-          <button class="btn btn-dark" id="quickNoteBtn">追加</button>
-        </div>
-        <div class="iv-start">
-          <a class="btn btn-gold" href="#/interview/${esc(p.id)}">▶ 初回面談をはじめる</a>
-          <span class="iv-start-note">${ivDraft(p.id) ? '書きかけの面談があります（続きから書けます）' : '質問が順に出ます。答えを書くと聞いた時刻も残ります。'}</span>
-        </div>
+      <section class="card pf-card"><h2>面談・気づきのメモ</h2>
+        <p class="pf-sub is-lock">${icon('lock')}日本メンバーだけが見ます。</p>
+        <div class="pf-quick"><input id="quickNote" aria-label="メモを書き足す" placeholder="メモを書き足す（例：遅刻が続いたので声をかけた）"><button class="btn" id="quickNoteBtn">追加</button></div>
+        ${noteRows.length ? `<ul class="rec is-memo">${noteRows.join('')}</ul>` : '<p class="pf-sub">メモはまだありません。</p>'}
+        <div class="iv-start"><a class="btn" href="#/interview/${esc(p.id)}">${icon('chat')}初回面談をはじめる</a>
+          <span class="iv-start-note">${ivDraft(p.id) ? '書きかけの面談があります（続きから書けます）' : '質問が順に出ます。答えを書くと聞いた時刻も残ります。'}</span></div>
       </section>`;
 
     return `
-      <div class="crumb"><a href="#/staff">スタッフ一覧</a> ／ ${esc(p.nameEn)}</div>
+      <div class="pf-top"><a class="lk" href="#/staff">${icon('l')}スタッフ一覧</a>
+        <div class="page-act"><button class="btn" id="printBtn">${icon('print')}印刷</button><a class="btn btn-gold" href="#/edit/${esc(p.id)}">${icon('pencil')}編集</a></div></div>
       <div class="profile-head">
-        ${avatar(p, 'av-big')}
-        <div class="ph-main">
-          <h1 class="ph-name">${esc(p.nameEn)}<span class="ph-nick">${esc(p.nickname || '')}</span></h1>
-          ${p.nameKm ? `<div class="ph-km km">${esc(p.nameKm)}</div>` : ''}
-          <div style="margin-top:8px">${statusBadge(p.status)} <span class="chip chip-gold">${esc(p.role)}</span><span class="chip">${esc(p.employment)}</span>${p.sample ? '<span class="badge badge-sample">サンプル</span>' : ''}</div>
-          <div class="ph-facts">
-            <span><b>年齢</b>${age(p.birthday) ?? '—'}歳</span>
-            <span><b>誕生日</b>${fmtDate(p.birthday).replace(/^\d+年/, '')}${d != null && d <= 30 ? `（あと${d}日）` : ''}</span>
-            <span><b>出身</b>${esc(p.birthplace || '—')}${p.hometown ? '・' + esc(p.hometown) : ''}</span>
-            <span><b>入社</b>${fmtDate(p.joinDate)}</span>
-            <span><b>勤続</b>${tenure(p.joinDate)}</span>
+        <div class="ph-id">${avatar(p, 'av-big')}
+          <div class="ph-main">
+            <h1 class="ph-name">${esc(p.nameEn)}<span class="ph-nick">${esc(p.nickname || '')}</span></h1>
+            ${p.nameKm ? `<p class="ph-km km">${esc(p.nameKm)}</p>` : ''}
+            <p class="ph-role">${[p.role, p.employment].filter(Boolean).map(esc).join('・')}${statusBadge(p.status)}${p.sample ? '<span class="badge badge-mute">サンプル</span>' : ''}</p>
           </div>
+          <dl class="ph-facts">
+            <div><dt>年齢</dt><dd>${p.birthday ? esc(ageText(p.birthday)) : '—'}</dd></div>
+            <div><dt>勤続</dt><dd>${tenure(p.joinDate)}</dd></div>
+            ${d != null && d <= 30 ? `<div><dt>誕生日</dt><dd>${d === 0 ? '今日' : `あと${d}日`}</dd></div>` : ''}
+          </dl>
         </div>
-        <div class="ph-actions">
-          <a class="btn btn-gold" href="#/edit/${esc(p.id)}">✎ 編集</a>
-          <button class="btn" id="printBtn">印刷</button>
-        </div>
+        <div data-train-strip="${esc(p.id)}">${trainStrip(p.id)}</div>
       </div>
-      <div data-train-card="${esc(p.id)}" style="margin-bottom:16px">${trainCard(p.id)}</div>
-      <div class="tabs">${tabBtn('basic', '基本情報')}${tabBtn('career', '職務経歴・夢')}${tabBtn('learn', '資格・学び')}${tabBtn('work', '勤務・休み')}${tabBtn('bday', '誕生日・好きなもの')}${tabBtn('events', 'できごと・ケア')}${tabBtn('notes', '面談メモ')}</div>
-      ${panel('basic', (AI_ON ? aiBox : '') + basic)}${panel('career', career)}${panel('learn', learn)}${panel('work', workTab)}${panel('bday', bday)}${panel('events', events)}${panel('notes', notes)}`;
+      <div class="tabs pf-tabs" role="tablist">${PF_TABS.map(([k, label, short]) => `<button type="button" role="tab" data-tab="${k}" class="${profileTab === k ? 'on' : ''}" aria-selected="${profileTab === k}" aria-label="${label}"><span class="t-l">${label}</span><span class="t-s">${short}</span></button>`).join('')}</div>
+      ${panel('basic', basic)}${panel('career', career)}${panel('learn', learn)}${panel('work', workTab)}${panel('bday', bday)}${panel('events', events)}${panel('notes', notes)}`;
   }
   function bindProfile(id) {
-    document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
-      profileTab = b.dataset.tab;
-      document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
-      document.querySelectorAll('.tab-panel').forEach((pnl) => { pnl.hidden = pnl.dataset.panel !== profileTab; });
-    }));
+    const bar = $('.pf-tabs');
+    // 選んだタブを、帯の見える位置へ（横にだけ動かす。画面の縦の位置は変えない）
+    const center = (b) => { if (b) bar.scrollLeft = b.offsetLeft - (bar.clientWidth - b.offsetWidth) / 2; };
+    const open = (k) => {
+      profileTab = k;
+      bar.querySelectorAll('button').forEach((x) => { const on = x.dataset.tab === k; x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)); if (on) center(x); });
+      document.querySelectorAll('.tab-panel').forEach((pnl) => { pnl.hidden = pnl.dataset.panel !== k; });
+      // 下まで読んでいた時は、開いたタブの先頭が見える所まで戻す
+      const top = $('.profile-head').getBoundingClientRect().bottom + window.scrollY - (parseFloat(getComputedStyle(bar).top) || 0);
+      if (window.scrollY > top) window.scrollTo(0, top);
+    };
+    if (bar) {
+      center(bar.querySelector('.on'));
+      bar.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => open(b.dataset.tab)));
+      $('[data-train-strip]').addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) open(g.dataset.goto); });
+    }
     const pb = $('#printBtn'); if (pb) pb.addEventListener('click', () => window.print());
     const qb = $('#quickNoteBtn');
     if (qb) qb.addEventListener('click', async () => {
@@ -995,7 +987,7 @@
 
   // ---------- 画面: 面談（雛形に沿って聞きながら書く） ----------
   // 書きかけはこのタブの sessionStorage にだけ置く（読み込み直しても消えない・タブを閉じれば消える・端末に長く残さない）
-  const IV_KEY = (id) => 'smStaff.iv.' + id;
+  const IV_KEY = (id) => `smStaff.iv.${(ME && ME.loginId) || 'x'}.${id}`; // 書きかけは人ごと（共用の端末で、前の人の分を出さない）
   const ivDraft = (id) => { try { return JSON.parse(sessionStorage.getItem(IV_KEY(id)) || 'null'); } catch (e) { return null; } };
   const ivSave = (id, d) => { try { sessionStorage.setItem(IV_KEY(id), JSON.stringify(d)); } catch (e) { /* 書けなくても画面の入力は残る */ } };
   const ivClear = (id) => { try { sessionStorage.removeItem(IV_KEY(id)); } catch (e) { /* 無視 */ } };
@@ -1003,43 +995,47 @@
   const IV_LANGS = ['クメール語', '日本語', '英語', 'まざっている'];
   let ivKm = false; // クメール語も出す（本人に画面を見せるとき）
 
+  const ivCount = (T, d) => T.questions.filter((q) => ((d.answers[q.key] || {}).a || '').trim()).length;
   function viewInterview(id) {
     const p = byId(id); const T = (window.INTERVIEW_TEMPLATES || {}).first;
-    if (!p || !T) return '<p class="empty">見つかりませんでした。</p>';
+    if (!p || !T) return ui.empty('people', '見つかりませんでした', '', '<a class="btn" href="#/staff">スタッフ一覧へ</a>');
     const d = ivDraft(id) || { tpl: 'first', startedAt: new Date().toISOString(), answers: {}, memo: '', interviewer: ME ? ME.displayName : '', lang: 'クメール語' };
     ivSave(id, d);
     const hasKm = T.questions.every((q) => q.km);
-    const say = (o, cls = '') => `<div class="iv-say ${cls}"><div class="iv-ja">${esc(o.ja)}</div><div class="iv-en">${esc(o.en)}</div>${hasKm && o.km ? `<div class="iv-km km" ${ivKm ? '' : 'hidden'}>${esc(o.km)}</div>` : ''}</div>`;
+    const say = (o) => `<div class="iv-say"><p class="iv-ja">${esc(o.ja)}</p><p class="iv-en">${esc(o.en)}</p>${hasKm && o.km ? `<p class="iv-km km" ${ivKm ? '' : 'hidden'}>${esc(o.km)}</p>` : ''}</div>`;
     return `
       <div class="crumb"><a href="#/staff">スタッフ一覧</a> ／ <a href="#/staff/${esc(p.id)}">${esc(p.nameEn)}</a> ／ ${esc(T.title)}</div>
-      <div class="page-head iv-head"><div><h1 class="page-title">${esc(T.title)}：${esc(p.nickname || p.nameEn)}</h1>
-        <p class="page-sub">はじめた時刻 ${hm(new Date(d.startedAt))}　答えを書くと、その質問を聞いた時刻が残ります。飛ばしてもかまいません。</p></div>
-        <label class="iv-toggle ${hasKm ? '' : 'is-off'}"><input type="checkbox" id="ivKm" ${ivKm && hasKm ? 'checked' : ''} ${hasKm ? '' : 'disabled'}> クメール語も出す${hasKm ? '' : '（校閲待ち）'}</label>
+      ${ui.pageHead(`${T.title}：${p.nickname || p.nameEn}`, `${hm(new Date(d.startedAt))} にはじめました。答えを書くと、その質問を聞いた時刻が残ります。飛ばしてもかまいません。`,
+        `<label class="btn iv-toggle ${hasKm ? '' : 'is-off'}"><input type="checkbox" id="ivKm" ${ivKm && hasKm ? 'checked' : ''} ${hasKm ? '' : 'disabled'}>クメール語も出す${hasKm ? '' : '（校閲待ち）'}</label>`)}
+      <div class="card ed-sheet">
+        <section class="ed-sec"><div class="ed-h"><h2>聞いた人とことば</h2></div>
+          <div class="ed-b form-grid is-two">
+            <label class="field"><span>聞いた人</span><input id="ivWho" value="${esc(d.interviewer || '')}" placeholder="例: Daisuke・ロン君"></label>
+            <label class="field"><span>答えの言語</span><select id="ivLang">${opts(IV_LANGS, d.lang || 'クメール語')}</select></label>
+          </div></section>
+        <section class="ed-sec"><div class="ed-h"><h2>はじめに伝える</h2></div><div class="ed-b">${say(T.intro)}</div></section>
+        <ol class="iv-list">${T.questions.map((q, i) => { const a = d.answers[q.key] || {}; return `
+          <li class="ed-sec iv-q" data-key="${esc(q.key)}">
+            <div class="ed-h"><h2><i>${i + 1}</i>${esc(q.label)}</h2><p class="iv-at" data-at>${a.at ? esc(a.at) + ' に聞いた' : ''}</p></div>
+            <div class="ed-b">${say(q)}
+              ${q.care ? `<p class="iv-care">${icon('info')}<span>聞き方の注意：${esc(q.care)}</span></p>` : ''}
+              <textarea class="iv-a" rows="3" aria-label="${esc(q.label)}の答え" placeholder="答えを書く">${esc(a.a || '')}</textarea></div>
+          </li>`; }).join('')}
+          <li class="ed-sec iv-q"><div class="ed-h"><h2>そのほか気づいたこと</h2><p>日本メンバーだけが見ます。</p></div>
+            <div class="ed-b"><textarea id="ivMemo" rows="3" aria-label="そのほか気づいたこと" placeholder="表情・雰囲気・次に聞きたいことなど">${esc(d.memo || '')}</textarea></div></li>
+        </ol>
+        <section class="ed-sec"><div class="ed-h"><h2>さいごに伝える</h2></div><div class="ed-b">${say(T.thanks)}</div></section>
+        <section class="ed-sec"><div class="ed-h"><h2>カルテにも写す</h2></div><div class="ed-b iv-copy">
+          ${!p.family ? '<label><input type="checkbox" id="ivCopyFamily" checked>「家族」の答えを、カルテの「家族のメモ」にも写す</label>' : ''}
+          <label><input type="checkbox" id="ivCopyDream" checked>「夢」の答えを、カルテの「夢・これから」に今日の日付で足す</label>
+        </div></section>
       </div>
-      <div class="iv-meta">
-        <label class="field"><span>聞いた人</span><input id="ivWho" value="${esc(d.interviewer || '')}" placeholder="例: Daisuke・ロン君"></label>
-        <label class="field"><span>答えの言語</span><select id="ivLang">${opts(IV_LANGS, d.lang || 'クメール語')}</select></label>
-      </div>
-      ${say(T.intro, 'iv-intro')}
-      <ol class="iv-list">${T.questions.map((q, i) => { const a = d.answers[q.key] || {}; return `
-        <li class="card card-pad iv-q" data-key="${esc(q.key)}">
-          <div class="iv-qhead"><span class="iv-no">${i + 1}</span><b>${esc(q.label)}</b><span class="iv-at" data-at>${a.at ? esc(a.at) + ' に聞いた' : ''}</span></div>
-          ${say(q)}
-          ${q.care ? `<div class="iv-care">聞き方の注意：${esc(q.care)}</div>` : ''}
-          <textarea class="iv-a" rows="3" placeholder="答えを書く">${esc(a.a || '')}</textarea>
-        </li>`; }).join('')}
-        <li class="card card-pad iv-q"><div class="iv-qhead"><span class="iv-no">＋</span><b>そのほか気づいたこと</b></div>
-          <textarea id="ivMemo" rows="3" placeholder="表情・雰囲気・次に聞きたいことなど（日本メンバーだけが見ます）">${esc(d.memo || '')}</textarea></li>
-      </ol>
-      ${say(T.thanks, 'iv-intro')}
-      <div class="iv-copy">
-        ${!p.family ? '<label><input type="checkbox" id="ivCopyFamily" checked> 「家族」の答えを、カルテの「家族のメモ」にも写す</label>' : ''}
-        <label><input type="checkbox" id="ivCopyDream" checked> 「夢」の答えを、カルテの「夢・これから」に今日の日付で足す</label>
-      </div>
-      <div class="form-actions iv-actions">
-        <button class="btn" id="ivDiscard">書きかけを消す</button>
+      <section class="ed-danger"><div><h2>書きかけを消す</h2><p>この面談の答えを消して、カルテに戻ります。保存した面談メモは消えません。</p></div>
+        <button type="button" class="btn btn-danger" id="ivDiscard">書きかけを消す</button></section>
+      <div class="form-foot">
+        <p class="ff-note" id="ivCount">${T.questions.length}問中 <b>${ivCount(T, d)}問</b></p>
         <a class="btn" href="#/staff/${esc(p.id)}">あとで続ける</a>
-        <button class="btn btn-gold" id="ivSaveBtn">面談メモとして保存</button>
+        <button type="button" class="btn btn-gold" id="ivSaveBtn">面談メモとして保存</button>
       </div>`;
   }
   function bindInterview(id) {
@@ -1054,7 +1050,7 @@
         const cur = d.answers[key] || {};
         // 聞いた時刻＝最初に書きはじめた時刻（あとで書き直しても変えない）
         if (!cur.at && ta.value.trim()) { cur.at = hm(); li.querySelector('[data-at]').textContent = cur.at + ' に聞いた'; }
-        cur.a = ta.value; d.answers[key] = cur; ivSave(id, d);
+        cur.a = ta.value; d.answers[key] = cur; ivSave(id, d); $('#ivCount b').textContent = ivCount(T, d) + '問';
       });
     });
     $('#ivMemo').addEventListener('input', (e) => { d.memo = e.target.value; ivSave(id, d); });
@@ -1064,7 +1060,8 @@
       if (!confirm('書きかけの面談を消しますか？（保存した面談メモは消えません）')) return;
       ivClear(id); location.hash = '#/staff/' + id;
     });
-    $('#ivSaveBtn').addEventListener('click', async () => {
+    const sb = $('#ivSaveBtn');
+    sb.addEventListener('click', async () => {
       const answered = T.questions.filter((q) => ((d.answers[q.key] || {}).a || '').trim());
       if (!answered.length && !(d.memo || '').trim()) { toast('まだ何も書かれていません'); return; }
       const end = hm(); const start = hm(new Date(d.startedAt));
@@ -1082,12 +1079,31 @@
       const ans = (k) => ((d.answers[k] || {}).a || '').trim();
       const cf = $('#ivCopyFamily'); if (cf && cf.checked && ans('family') && !n.family) n.family = ans('family');
       const cd = $('#ivCopyDream'); if (cd && cd.checked && ans('dream')) { n.dreams = n.dreams || []; n.dreams.push({ date: today, text: ans('dream') }); }
-      if (await persist(n)) { ivClear(id); profileTab = 'notes'; lastProfile = id; toast('面談メモを保存しました'); location.hash = '#/staff/' + id; }
+      sb.disabled = true; // 続けて2回押しても、メモが2つにならないように
+      const ok = await persist(n); sb.disabled = false;
+      if (ok) { ivClear(id); profileTab = 'notes'; lastProfile = id; toast('面談メモを保存しました'); location.hash = '#/staff/' + id; }
     });
   }
 
   // ---------- 画面: 編集 ----------
   let draft = null;
+  // 書きかけ（2026-12-25）: 保存しないで移ると黙って消えていたので、移る前に1回だけ聞く
+  let dirty = false; let editHash = '';
+  const LEAVE_MSG = '保存していない変更があります。移ると消えます。';
+  function markDirty() {
+    dirty = true; editHash = location.hash;
+    const n = $('#dirtyNote'); if (n) n.textContent = '保存していない変更があります';
+  }
+  function canLeave() {
+    if (!dirty) return true;
+    if (!confirm(LEAVE_MSG)) return false;
+    dirty = false; draft = null; return true;
+  }
+  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+  // 14区画の1枚を4つに分けた。どこを開いていても draft に全部入っているので、保存は1回で全部
+  const EDIT_TABS = [['basic', '基本'], ['work', '仕事'], ['career', '経歴・学び'], ['record', '記録']];
+  const PROFILE_TO_EDIT = { basic: 'basic', career: 'career', learn: 'career', work: 'work', bday: 'record', events: 'record', notes: 'record' }; // カルテで見ていたタブ → 編集で開く組
+  let editTab = 'basic';
   // 新しい人の ID は本体シートと同じ「STAFF-00N」形式で、空いている次の番号にする
   const nextStaffId = () => {
     const nums = staff.map((p) => (/^STAFF-(\d+)$/.exec(p.id) || [])[1]).filter(Boolean).map(Number);
@@ -1101,21 +1117,28 @@
     family: '', emergency: { name: '', relation: '', phone: '' }, likes: '', gifts: [], notes: [], events: [], salary: '', salaryHistory: []
   });
 
-  const opts = (list, val, empty) => (empty ? `<option value="">${empty}</option>` : '') + list.map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('');
-  const inp = (key, label, val, type = 'text', extra = '') => `<label class="field ${extra}"><span>${label}</span><input data-k="${key}" type="${type}" value="${esc(val || '')}"></label>`;
+  // 選択肢に無い値が保存されている時は、その値も選択肢に足す（別の値に見えてしまうのを防ぐ）
+  const withVal = (list, val) => (list.includes(val == null ? '' : val) ? list : [val == null ? '' : val, ...list]);
+  const opts = (list, val, empty) => (empty || !val ? `<option value="">${empty || '—'}</option>` : '') + (val ? withVal(list, val) : list).map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('');
+  // 保存してある値がその種類の欄に入らない形（月の欄に日まで入っているなど）の時は、空に見えないように文字の欄で出す
+  const FIT = { date: /^\d{4}-\d{2}-\d{2}$/, month: /^\d{4}-\d{2}$/, number: /^-?\d+(\.\d+)?$/ };
+  const inpType = (type, val) => { const t = val && FIT[type] && !FIT[type].test(val) ? 'text' : type; return t === 'number' ? 'type="number" step="any" inputmode="decimal"' : `type="${t}"`; };
+  const inp = (key, label, val, type = 'text', extra = '', ph = '') => `<label class="field ${extra}"><span>${label}</span><input data-k="${key}" ${inpType(type, val)} value="${esc(val || '')}"${ph ? ` placeholder="${esc(ph)}"` : ''}></label>`;
 
   // 生年月日を「年・月・日」の3つの選択肢で選ぶ（カレンダーを何十年も戻らなくていいように）
   // 年だけ・年月だけでも保存できる（家族の年齢だけ分かっている場合など）。誕生日の通知は年月日がそろったときだけ
   const pad2 = (n) => String(n).padStart(2, '0');
   function bdPick(attrs, val, minYear) {
-    const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/.exec(val || '');
-    const y = m ? +m[1] : '', mo = m && m[2] ? +m[2] : '', d = m && m[3] ? +m[3] : '';
+    const m = /^\??(\d{4})?(?:-(\d{2})?)?(?:-(\d{2})?)?$/.exec(val || ''); // 先頭の ? は選びかけ（bdValue）
+    const y = m && m[1] ? +m[1] : '', mo = m && m[2] ? +m[2] : '', d = m && m[3] ? +m[3] : '';
     const now = new Date().getFullYear(); const years = []; for (let i = now; i >= minYear; i--) years.push(i);
+    if (y && !years.includes(y)) years.push(y); // 一覧に無い古い年も、消さずに出す
     const sel = (part, list, cur, label, unit) => `<select ${attrs} data-part="${part}" aria-label="${label}"><option value="">${label}</option>${list.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${v}${unit}</option>`).join('')}</select>`;
     return `<span class="bd-pick">${sel('y', years, y, '年', '年')}${sel('m', Array.from({ length: 12 }, (_, i) => i + 1), mo, '月', '月')}${sel('d', Array.from({ length: 31 }, (_, i) => i + 1), d, '日', '日')}</span>`;
   }
   function bdValue(box) {
     const [y, m, d] = ['y', 'm', 'd'].map((p) => box.querySelector(`[data-part="${p}"]`).value);
+    if ((!y && (m || d)) || (d && !m)) return `?${y}-${m ? pad2(m) : ''}-${d ? pad2(d) : ''}`; // 選びかけ。描き直しても残し、保存の時に止める
     if (!y) return '';
     if (!m) return y;
     return d ? `${y}-${pad2(m)}-${pad2(d)}` : `${y}-${pad2(m)}`;
@@ -1126,7 +1149,7 @@
     const t = String(text || '').trim(); if (!t) return null;
     let m = /^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/.exec(t) || /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/.exec(t) || /[?&]q=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/.exec(t) || /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/.exec(t);
     if (m) return { lat: +m[1], lng: +m[2] };
-    return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.|maps\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+\/)/.test(t) ? { url: t } : { url: '' };
+    return /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.|maps\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+\/)/.test(t) ? { url: t } : { url: '', raw: t }; // raw＝読めなかった文字。描き直しても欄に残し、保存の時に止める（保存はされない）
   }
   // 申告などから来た場所を、数値の座標か Google マップのリンクだけに絞る（javascript: などのリンクを入れない）
   function safeLoc(l) {
@@ -1136,7 +1159,7 @@
   }
   const hasLoc = (l) => !!(l && (l.lat != null || l.url));
   const locUrl = (l) => (l && l.lat != null ? `https://www.google.com/maps?q=${l.lat},${l.lng}` : (l && l.url) || '');
-  const locInput = (l) => (l && l.lat != null ? `${l.lat},${l.lng}` : (l && l.url) || '');
+  const locInput = (l) => (l && l.lat != null ? `${l.lat},${l.lng}` : (l && (l.url || l.raw)) || '');
   function locMap(l) {
     if (!hasLoc(l)) return '<p class="empty">未登録</p>';
     const link = `<a href="${esc(locUrl(l))}" target="_blank" rel="noopener">Google マップで開く</a>`;
@@ -1144,128 +1167,140 @@
     return `<iframe class="map" loading="lazy" referrerpolicy="no-referrer" src="https://maps.google.com/maps?q=${l.lat},${l.lng}&z=15&output=embed" title="地図"></iframe><p class="lr-sub">${link}${l.acc ? ` ・ 誤差 約${l.acc}m` : ''}</p>`;
   }
 
-  // 繰り返し行（学歴・資格・研修・プレゼント・メモ）の定義
+  // 繰り返し行（学歴・資格・研修・プレゼント・メモ）の定義。add＝足すボタン、card＝欄が多いので PC でも表にせず段に分ける、'area'＝何行でも書ける欄
   const REPEATS = {
-    familyMembers: { cls: 're-family', head: ['続柄', '名前', '生年月日（年だけでも可）', 'メモ（学校・仕事・好きなもの）'], cols: [['relation', 'select', ['', ...RELATIONS]], ['name', 'text', '名前'], ['birthday', 'bd', ''], ['note', 'text', '例: 小学2年・サッカーが好き']], blank: { relation: '', name: '', birthday: '', note: '' } },
-    education: { cls: 're-edu', head: ['期間', '学校名', '備考'], cols: [['period', 'text', '2016–2019'], ['school', 'text', '学校名'], ['note', 'text', '卒業・中退など']], blank: { period: '', school: '', note: '' } },
-    qualifications: { cls: 're-qual', head: ['資格・免許・修了証', '取得年月', '備考'], cols: [['name', 'text', '例: 運転免許'], ['date', 'month', ''], ['note', 'text', '']], blank: { name: '', date: '', note: '' } },
-    trainings: { cls: 're-train', head: ['日付', '内容', '教えた人', '結果'], cols: [['date', 'date', ''], ['title', 'text', '例: GLASS 施工'], ['by', 'text', ''], ['result', 'select', ['', '受講', '合格', '要再研修']]], blank: { date: '', title: '', by: '', result: '受講' } },
-    careerBefore: { cls: 're-career', head: ['期間', '勤め先・仕事', 'していたこと'], cols: [['period', 'text', '2020–2024'], ['company', 'text', '例: ガソリンスタンド'], ['duty', 'text', '例: 給油・洗車']], blank: { period: '', company: '', duty: '' } },
-    careerAfter: { cls: 're-career', head: ['いつから', '役割・担当', 'したこと・成果'], cols: [['date', 'month', ''], ['role', 'text', '例: WASH 担当'], ['duty', 'text', '例: 月80台を担当']], blank: { date: '', role: '', duty: '' } },
-    dreams: { cls: 're-dream', head: ['聞いた日', '夢・これからどうしたいか'], cols: [['date', 'date', ''], ['text', 'text', '例: 3年後に班長になって家族に家を建てたい']], blank: { date: '', text: '' } },
-    salaryHistory: { cls: 're-salary', head: ['いつから', '月給（$）', 'メモ（昇給・入社時など）'], cols: [['date', 'month', ''], ['amount', 'number', '500'], ['note', 'text', '例: 昇給']], blank: { date: '', amount: '', note: '' } },
-    gifts: { cls: 're-gift', head: ['年', '贈ったもの'], cols: [['year', 'text', '2026'], ['item', 'text', '']], blank: { year: String(new Date().getFullYear()), item: '' } },
-    events: { cls: 're-event', head: ['日付', '種類', 'できごと', 'くわしく', '金額（$）', '返済', '返した額（$）', '証拠のリンク（Drive など）'], cols: [['date', 'date', ''], ['kind', 'select', ['病気・ケガ', 'お金の貸し借り', 'お祝い・支援', '家族のこと', '仕事のこと', 'その他']], ['title', 'text', '例: 帯状疱疹で通院・点滴'], ['detail', 'text', '例: ロン君が付き添い。14日分の薬'], ['amount', 'number', '100'], ['repay', 'select', ['', '返済なし', '未返済', '一部返済', '返済済み']], ['repaid', 'number', '0'], ['link', 'text', 'https://drive.google.com/...']], blank: { date: '', kind: '病気・ケガ', title: '', detail: '', amount: '', repay: '', repaid: '', link: '' } },
+    familyMembers: { cls: 're-family', add: '家族を足す', head: ['続柄', '名前', '生年月日（年だけでも可）', 'メモ（学校・仕事・好きなもの）'], cols: [['relation', 'select', ['', ...RELATIONS]], ['name', 'text', '名前'], ['birthday', 'bd', ''], ['note', 'text', '例: 小学2年・サッカーが好き']], blank: { relation: '', name: '', birthday: '', note: '' } },
+    education: { cls: 're-edu', add: '学歴を足す', head: ['期間', '学校名', '備考'], cols: [['period', 'text', '2016–2019'], ['school', 'text', '学校名'], ['note', 'text', '卒業・中退など']], blank: { period: '', school: '', note: '' } },
+    qualifications: { cls: 're-qual', add: '資格を足す', head: ['資格・免許・修了証', '取得年月', '備考'], cols: [['name', 'text', '例: 運転免許'], ['date', 'month', ''], ['note', 'text', '']], blank: { name: '', date: '', note: '' } },
+    trainings: { cls: 're-train', add: '研修を足す', head: ['日付', '内容', '教えた人', '結果'], cols: [['date', 'date', ''], ['title', 'text', '例: GLASS 施工'], ['by', 'text', ''], ['result', 'select', ['', '受講', '合格', '要再研修']]], blank: { date: '', title: '', by: '', result: '受講' } },
+    careerBefore: { cls: 're-career', add: '入社前の仕事を足す', head: ['期間', '勤め先・仕事', 'していたこと'], cols: [['period', 'text', '2020–2024'], ['company', 'text', '例: ガソリンスタンド'], ['duty', 'text', '例: 給油・洗車']], blank: { period: '', company: '', duty: '' } },
+    careerAfter: { cls: 're-career', add: '入社後の仕事を足す', head: ['いつから', '役割・担当', 'したこと・成果'], cols: [['date', 'month', ''], ['role', 'text', '例: WASH 担当'], ['duty', 'text', '例: 月80台を担当']], blank: { date: '', role: '', duty: '' } },
+    dreams: { cls: 're-dream', add: '聞いた夢を足す', head: ['聞いた日', '夢・これからどうしたいか'], cols: [['date', 'date', ''], ['text', 'area', '例: 3年後に班長になって家族に家を建てたい']], blank: { date: '', text: '' } },
+    salaryHistory: { cls: 're-salary', add: '給与の記録を足す', head: ['いつから', '月給（$）', 'メモ（昇給・入社時など）'], cols: [['date', 'month', ''], ['amount', 'number', '500'], ['note', 'text', '例: 昇給']], blank: { date: '', amount: '', note: '' } },
+    gifts: { cls: 're-gift', add: 'プレゼントを足す', head: ['年', '贈ったもの'], cols: [['year', 'text', '2026'], ['item', 'text', '']], blank: { year: String(new Date().getFullYear()), item: '' } },
+    events: { cls: 're-event', add: 'できごとを足す', card: true, head: ['日付', '種類', 'できごと', 'くわしく', '金額（$）', '返済', '返した額（$）', '証拠のリンク（Drive など）'], cols: [['date', 'date', ''], ['kind', 'select', ['病気・ケガ', 'お金の貸し借り', 'お祝い・支援', '家族のこと', '仕事のこと', 'その他']], ['title', 'text', '例: 帯状疱疹で通院・点滴'], ['detail', 'area', '例: ロン君が付き添い。14日分の薬'], ['amount', 'number', '100'], ['repay', 'select', ['', '返済なし', '未返済', '一部返済', '返済済み']], ['repaid', 'number', '0'], ['link', 'text', 'https://drive.google.com/...']], blank: { date: '', kind: '病気・ケガ', title: '', detail: '', amount: '', repay: '', repaid: '', link: '' } },
     // 会社が渡した端末（iPhone など）。2026-12-07 Daisuke「名鑑にも入れて・重要な情報だから」。パスワード・パスコードは書かない
-    devices: { cls: 're-device', head: ['端末の番号', '機種', 'シリアル番号', '電話番号', 'Apple アカウント（メール）', '「探す」', '渡した日', '返してもらった日', 'メモ'], cols: [['no', 'text', 'SM-02'], ['model', 'text', '例: iPhone 12・64GB'], ['serial', 'text', ''], ['phone', 'tel', ''], ['appleId', 'text', '例: xxxx@icloud.com'], ['findMy', 'select', ['', 'オン', 'オフ', '未確認']], ['handed', 'date', ''], ['returned', 'date', ''], ['note', 'text', '例: 保証切れ・ケース付き']], blank: { no: '', model: '', serial: '', phone: '', appleId: '', findMy: '未確認', handed: '', returned: '', note: '' } },
-    notes: { cls: 're-note', head: ['日付', '書いた人', 'メモ'], cols: [['date', 'date', ''], ['by', 'text', ''], ['text', 'text', '']], blank: { date: '', by: '', text: '' } }
+    devices: { cls: 're-device', add: '端末を足す', card: true, head: ['端末の番号', '機種', 'シリアル番号', '電話番号', 'Apple アカウント（メール）', '「探す」', '渡した日', '返してもらった日', 'メモ'], cols: [['no', 'text', 'SM-02'], ['model', 'text', '例: iPhone 12・64GB'], ['serial', 'text', ''], ['phone', 'tel', ''], ['appleId', 'text', '例: xxxx@icloud.com'], ['findMy', 'select', ['', 'オン', 'オフ', '未確認']], ['handed', 'date', ''], ['returned', 'date', ''], ['note', 'text', '例: 保証切れ・ケース付き']], blank: { no: '', model: '', serial: '', phone: '', appleId: '', findMy: '未確認', handed: '', returned: '', note: '' } },
+    notes: { cls: 're-note', add: 'メモを足す', head: ['日付', '書いた人', 'メモ'], cols: [['date', 'date', ''], ['by', 'text', ''], ['text', 'area', '']], blank: { date: '', by: '', text: '' } }
   };
+  // この中のどれかが入っていれば、その行を保存する（どれも空の行は、空の行とみなす）
+  const NEED = { education: ['school', 'period'], qualifications: ['name'], trainings: ['title'], gifts: ['item'], salaryHistory: ['amount'], careerBefore: ['company', 'duty'], careerAfter: ['role', 'duty'], dreams: ['text'],
+    familyMembers: ['relation', 'name', 'birthday', 'note'], notes: ['text'], devices: ['no', 'model', 'serial', 'phone', 'appleId'], events: ['title', 'detail', 'amount'] };
+  // 1欄ごとに見出しを付ける（スマホで見出しが消え、何の欄か分からなかった）。PC の表の形の行は、見出しを上に1回だけ見せる
   function repeatBlock(key) {
     const def = REPEATS[key]; const rows = draft[key] || [];
-    return `<div class="row-head ${def.cls}">${def.head.map((h) => `<span>${h}</span>`).join('')}<span></span></div>
-      ${rows.map((r, i) => `<div class="row-edit ${def.cls}">
-        ${def.cols.map(([c, type, ph]) => type === 'select'
-          ? `<select data-r="${key}" data-i="${i}" data-c="${c}">${ph.map((o) => `<option value="${esc(o)}" ${r[c] === o ? 'selected' : ''}>${esc(o || '—')}</option>`).join('')}</select>`
-          : type === 'bd' ? bdPick(`data-r="${key}" data-i="${i}" data-c="${c}"`, r[c], 1930)
-          : `<input data-r="${key}" data-i="${i}" data-c="${c}" type="${type}" placeholder="${esc(ph)}" value="${esc(r[c] || '')}">`).join('')}
-        <button type="button" class="x" data-del="${key}" data-i="${i}" title="この行を消す">×</button></div>`).join('')}
-      <button type="button" class="btn btn-sm" data-add="${key}">＋ 行を追加</button>`;
+    const ctl = (r, i, [c, type, ph]) => {
+      const at = `data-r="${key}" data-i="${i}" data-c="${c}"`; const v = r[c] || '';
+      if (type === 'select') return `<select ${at}>${withVal(ph, r[c]).map((o) => `<option value="${esc(o)}" ${(r[c] == null ? '' : r[c]) === o ? 'selected' : ''}>${esc(o || '—')}</option>`).join('')}</select>`;
+      if (type === 'bd') return bdPick(at, r[c], 1930);
+      if (type === 'area') return `<textarea ${at} rows="${Math.min(12, Math.max(2, String(v).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 40)), 0)))}" placeholder="${esc(ph)}">\n${esc(v)}</textarea>`;
+      return `<input ${at} ${inpType(type, v)} placeholder="${esc(ph)}" value="${esc(v)}">`;
+    };
+    const add = `<button type="button" class="btn" data-add="${key}">${icon('plus')}${def.add}</button>`;
+    if (!rows.length) return `<div class="rows-none"><p>まだありません。</p>${add}</div>`;
+    return `<div class="rows ${def.cls}${def.card ? ' is-card' : ''}">
+      ${def.card ? '' : `<div class="row-head" aria-hidden="true">${def.head.map((h) => `<span>${h}</span>`).join('')}</div>`}
+      ${rows.map((r, i) => `<div class="row-edit">${def.cols.map((col, j) => { const tag = col[1] === 'bd' ? 'div' : 'label'; return `<${tag} class="rf rf-${col[0]}"><span class="rf-l">${def.head[j]}</span>${ctl(r, i, col)}</${tag}>`; }).join('')}
+        <button type="button" class="x" data-del="${key}" data-i="${i}" title="この行を消す">${icon('x')}<span>この行を消す</span></button></div>`).join('')}
+    </div>${add}`;
   }
 
   function viewEdit(id) {
     const isNew = id === 'new';
     if (!draft || draft._for !== id) {
       const src = isNew ? blankStaff() : byId(id);
-      if (!src) return `<div class="card card-pad">スタッフが見つかりません。</div>`;
+      if (!src) return ui.empty('people', 'スタッフが見つかりません', '', '<a class="btn" href="#/staff">スタッフ一覧へ</a>');
       draft = JSON.parse(JSON.stringify(src)); draft._for = id;
     }
-    const p = draft;
+    const p = draft; const em = p.emergency || {};
+    const tabs = isNew ? EDIT_TABS.slice(0, 2) : EDIT_TABS;
+    if (!tabs.some(([k]) => k === editTab)) editTab = 'basic';
+    const sec = (title, hint, body) => `<section class="ed-sec"><div class="ed-h"><h2>${title}</h2>${hint ? `<p>${hint}</p>` : ''}</div><div class="ed-b">${body}</div></section>`;
+    const tab = (k, body, after = '') => `<div class="ed-tab" data-es="${k}" ${editTab === k ? '' : 'hidden'}><div class="card ed-sheet">${body}</div>${after}</div>`;
+    const loc = (k, label) => `<label class="field span3"><span>${label}</span><input data-loc="${k}" value="${esc(locInput(p[k]))}" placeholder="11.5847,104.8991 / https://maps.app.goo.gl/..."></label>`;
+
+    const basic = tab('basic', `
+      ${sec('顔写真と名前', '', `
+        <div class="photo-edit">
+          <span id="photoPrev">${avatar(p, 'av-big')}</span>
+          <div>
+            <div class="photo-btns"><label class="btn">${icon('camera')}<input type="file" id="photoIn" class="vh" accept="image/*">${p.photo ? '写真を替える' : '写真を選ぶ'}</label>
+              ${p.photo ? '<button type="button" class="btn" id="photoDel">写真を外す</button>' : ''}</div>
+            <p>正方形に近い、顔がはっきり写った写真がおすすめです（自動で小さくして保存します）。</p>
+          </div>
+        </div>
+        <div class="form-grid">
+          ${isNew && CLOUD ? inp('id', 'スタッフID（本体シート「スタッフマスター」と同じ番号）', p.id, 'text', 'span3') : ''}
+          ${inp('nameEn', '英語での表記（パスポートどおり）<em class="must">必ず入れる</em>', p.nameEn, 'text', 'span2')}
+          ${inp('nickname', '日本語での呼び名', p.nickname)}
+          <label class="field span2 is-km"><span>クメール語での表記（本人に書いてもらう）</span><input data-k="nameKm" class="km" value="${esc(p.nameKm || '')}"></label>
+        </div>`)}
+      ${sec('本人のこと', '', `<div class="form-grid">
+          <div class="field"><span>生年月日</span>${bdPick('data-k="birthday"', p.birthday, 1950)}</div>
+          <label class="field"><span>出身地（州）</span><select data-k="birthplace">${opts(PROVINCES, p.birthplace, '—')}</select></label>
+          ${inp('hometown', '出身の町・村', p.hometown)}
+          <label class="field"><span>性別</span><select data-k="gender">${opts(GENDERS, p.gender, '—')}</select></label>
+          ${inp('likes', '好きなもの・趣味（誕生日プレゼントの参考）', p.likes, 'text', 'span2')}
+        </div>`)}
+      ${sec('連絡先', '場所は、Google マップのリンクか「緯度,経度」で入れます。', `<div class="form-grid">
+          ${inp('phone', '電話', p.phone, 'tel')}
+          ${inp('telegram', 'Telegram', p.telegram)}
+          ${inp('address', '住まい（地区まで）', p.address)}
+          ${loc('homeLocation', '今の住まいの場所')}
+          ${loc('villageLocation', '実家（村）の場所')}
+        </div>`)}
+      ${sec('緊急連絡先', '', `<div class="form-grid">
+          ${inp('em.name', '名前', em.name)}
+          ${inp('em.relation', '続柄', em.relation)}
+          ${inp('em.phone', '電話', em.phone, 'tel')}
+        </div>`)}
+      ${sec('家族', '奥さん・子ども・両親など。誕生日が分かれば、「名鑑のまとめ」と「誕生日」に出ます。年齢だけ分かるときは「年」だけ選んでください。', `
+        ${inp('family', '家族のメモ', p.family, 'text', 'is-gap', '例: 両親は村で農業・妹2人')}
+        ${repeatBlock('familyMembers')}`)}`);
+
+    const work = tab('work', `
+      ${sec('仕事のこと', '', `<div class="form-grid">
+          <label class="field"><span>役職</span><select data-k="role">${opts(ROLES, p.role)}</select></label>
+          <label class="field"><span>雇用形態</span><select data-k="employment">${opts(EMPLOYMENTS, p.employment)}</select></label>
+          <label class="field"><span>状態</span><select data-k="status">${opts(STATUSES, p.status)}</select></label>
+          ${inp('joinDate', '入社日', p.joinDate, 'date')}
+        </div>`)}
+      ${sec('給与', '昇給したら、記録に1行足します。', `
+        <div class="form-grid is-gap">${inp('salary', '月給（$）', p.salary, 'number')}</div>
+        ${repeatBlock('salaryHistory')}`)}
+      ${sec('できる作業', '', `<div class="checks">
+          ${SKILLS.map((s) => `<label><input type="checkbox" class="vh" data-skill="${esc(s)}" ${(p.skills || []).includes(s) ? 'checked' : ''}>${icon('check')}${esc(s)}</label>`).join('')}
+        </div>`)}
+      ${sec('ことば', '', `<div class="form-grid">
+          ${LANGS.map(([k, label]) => `<label class="field"><span>${label}</span><select data-lang="${k}">${LANG_LV.map((l, i) => `<option value="${i}" ${+((p.languages || {})[k] || 0) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}
+        </div>`)}
+      ${sec('会社の端末', '会社が渡した iPhone などを、1台ずつ残します。返してもらったら「返してもらった日」を入れます（行は消さない）。<b>パスワード・画面ロックのパスコードはここに書かないでください。</b>', repeatBlock('devices'))}`);
+
+    const career = isNew ? '' : tab('career', `
+      ${sec('今後の夢・これからどうしていきたいか', '面談のたびに聞いた日を添えて書き足すと、気持ちの移り変わりが残ります。', repeatBlock('dreams'))}
+      ${sec('職務経歴：入社前', '', repeatBlock('careerBefore'))}
+      ${sec('職務経歴：入社してから', '', repeatBlock('careerAfter'))}
+      ${sec('学歴', '', repeatBlock('education'))}
+      ${sec('資格・免許・修了証', '', repeatBlock('qualifications'))}
+      ${sec('研修・教育の記録', '', repeatBlock('trainings'))}`);
+
+    const record = isNew ? '' : tab('record', `
+      ${sec('誕生日プレゼント', '同じ物を2回贈らないために残します。', repeatBlock('gifts'))}
+      ${sec('できごと・ケア', '病気・ケガ、お金の貸し借り（返済の状況も）、お祝いや支援など。証拠（請求書・送金の控え）は Drive の「【共有禁止】SamuraiMotors_スタッフ書類」に置いてリンクを貼ります。', repeatBlock('events'))}
+      ${sec('面談・気づきのメモ', '日本メンバーだけが見ます。', repeatBlock('notes'))}`, `
+      <section class="ed-danger"><div><h2>このスタッフを消す</h2><p>休暇申請と勤怠の記録も一緒に消え、元に戻せません。辞めた人は、「仕事」の「状態」を「退職」にすると記録が残ります。</p></div>
+        <button type="button" class="btn btn-danger" id="delBtn">このスタッフを削除</button></section>`);
+
     return `
-      <div class="crumb"><a href="#/staff">スタッフ一覧</a> ／ ${isNew ? '新規登録' : esc(p.nameEn) + ' の編集'}</div>
-      <div class="page-head"><h1 class="page-title">${isNew ? 'スタッフを登録' : '情報を編集'}</h1></div>
-      <form id="editForm" autocomplete="off">
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>顔写真と名前</h2>
-          <div class="photo-edit">
-            <span id="photoPrev">${avatar(p, 'av-big')}</span>
-            <div>
-              <label class="btn"><input type="file" id="photoIn" accept="image/*" hidden>写真を選ぶ</label>
-              ${p.photo ? '<button type="button" class="btn btn-sm" id="photoDel" style="margin-left:6px">写真を外す</button>' : ''}
-              <p class="page-sub">正方形に近い、顔がはっきり写った写真がおすすめです（自動で小さくして保存します）。</p>
-            </div>
-          </div>
-          ${isNew && CLOUD ? `<div class="form-grid">${inp('id', 'スタッフID（本体シート「スタッフマスター」と同じ番号）', p.id)}</div>` : ''}
-          <div class="form-grid">
-            <label class="field"><span>クメール語での表記（本人に書いてもらう）</span><input data-k="nameKm" class="km" value="${esc(p.nameKm || '')}"></label>
-            ${inp('nickname', '日本語での呼び名', p.nickname)}
-            ${inp('nameEn', '英語での表記（パスポートどおり）＊', p.nameEn)}
-          </div>
-        </section>
-
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>本人のこと</h2>
-          <div class="form-grid">
-            <div class="field"><span>生年月日</span>${bdPick('data-k="birthday"', p.birthday, 1950)}</div>
-            <label class="field"><span>出身地（州）</span><select data-k="birthplace">${opts(PROVINCES, p.birthplace, '—')}</select></label>
-            ${inp('hometown', '出身の町・村', p.hometown)}
-            <label class="field"><span>性別</span><select data-k="gender">${opts(GENDERS, p.gender, '—')}</select></label>
-            ${inp('family', '家族のメモ（例: 両親は村で農業・妹2人）', p.family, 'text', 'span2')}
-            ${inp('likes', '好きなもの・趣味（誕生日プレゼントの参考）', p.likes, 'text', 'span3')}
-          </div>
-        </section>
-
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>家族（奥さん・子ども・両親など）</h2>
-          <p class="page-sub" style="margin:-6px 0 10px">誕生日が分かれば、ホームと誕生日カレンダーに出ます。年齢だけ分かるときは「年」だけ選んでください。</p>
-          ${repeatBlock('familyMembers')}
-        </section>
-
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>仕事のこと</h2>
-          <div class="form-grid">
-            <label class="field"><span>役職</span><select data-k="role">${opts(ROLES, p.role)}</select></label>
-            <label class="field"><span>雇用形態</span><select data-k="employment">${opts(EMPLOYMENTS, p.employment)}</select></label>
-            <label class="field"><span>状態</span><select data-k="status">${opts(STATUSES, p.status)}</select></label>
-            ${inp('joinDate', '入社日', p.joinDate, 'date')}
-            ${inp('salary', '月給（$）', p.salary, 'number')}
-          </div>
-          <div class="field"><span>給与の記録（昇給したら行を足す）</span>${repeatBlock('salaryHistory')}</div>
-          <div class="field"><span>できる作業</span><div class="checks">
-            ${SKILLS.map((s) => `<label><input type="checkbox" data-skill="${esc(s)}" ${(p.skills || []).includes(s) ? 'checked' : ''}>${esc(s)}</label>`).join('')}
-          </div></div>
-          <div class="form-grid">
-            ${LANGS.map(([k, label]) => `<label class="field"><span>${label}</span><select data-lang="${k}">${LANG_LV.map((l, i) => `<option value="${i}" ${+((p.languages || {})[k] || 0) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}
-          </div>
-        </section>
-
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>連絡先</h2>
-          <div class="form-grid">
-            ${inp('phone', '電話', p.phone, 'tel')}
-            ${inp('telegram', 'Telegram', p.telegram)}
-            ${inp('address', '住まい（地区まで）', p.address)}
-            <label class="field span3"><span>今の住まいの場所（Google マップのリンク、または「緯度,経度」）</span><input data-loc="homeLocation" value="${esc(locInput(p.homeLocation))}" placeholder="11.5847,104.8991 / https://maps.app.goo.gl/..."></label>
-            <label class="field span3"><span>実家（村）の場所</span><input data-loc="villageLocation" value="${esc(locInput(p.villageLocation))}" placeholder="11.5847,104.8991 / https://maps.app.goo.gl/..."></label>
-            ${inp('em.name', '緊急連絡先の名前', p.emergency && p.emergency.name)}
-            ${inp('em.relation', '続柄', p.emergency && p.emergency.relation)}
-            ${inp('em.phone', '緊急連絡先の電話', p.emergency && p.emergency.phone, 'tel')}
-          </div>
-        </section>
-
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>会社の端末（iPhone など）</h2>
-          <p class="page-sub" style="margin:-6px 0 10px">会社が渡した端末を1台1行で残します。返してもらったら「返してもらった日」を入れます（行は消さない）。<b>パスワード・画面ロックのパスコードはここに書かないでください。</b></p>${repeatBlock('devices')}</section>
-
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>今後の夢・これからどうしていきたいか</h2>
-          <p class="page-sub" style="margin:-6px 0 10px">面談のたびに聞いた日を添えて書き足すと、気持ちの移り変わりが残ります。</p>${repeatBlock('dreams')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>職務経歴：入社前</h2>${repeatBlock('careerBefore')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>職務経歴：入社してから</h2>${repeatBlock('careerAfter')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>学歴</h2>${repeatBlock('education')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>資格・免許・修了証</h2>${repeatBlock('qualifications')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>研修・教育の記録</h2>${repeatBlock('trainings')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>誕生日プレゼントの記録</h2>${repeatBlock('gifts')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>できごと・ケアの記録</h2>
-          <p class="page-sub" style="margin:-6px 0 10px">病気・ケガ、お金の貸し借り（返済の状況も）、お祝いや支援など。証拠（請求書・送金の控え）は Drive の「【共有禁止】SamuraiMotors_スタッフ書類」に置いてリンクを貼ります。</p>${repeatBlock('events')}</section>
-        <section class="card card-pad form-sec"><h2 class="card-title"><span class="mark"></span>面談・気づきのメモ</h2>${repeatBlock('notes')}</section>
-
+      <div class="crumb"><a href="#/staff">スタッフ一覧</a> ／ ${isNew ? '新規登録' : `<a href="#/staff/${esc(p.id)}">${esc((byId(id) || p).nameEn)}</a> ／ 編集`}</div>
+      ${ui.pageHead(isNew ? 'スタッフを登録' : `${(byId(id) || p).nickname || (byId(id) || p).nameEn}の情報を編集`, isNew ? '英語での表記だけで登録できます。経歴・資格・記録は、登録のあとで足せます。' : 'どこを開いていても、保存は1回で全部です。')}
+      <form id="editForm" autocomplete="off" novalidate>
+        <div class="tabs edit-tabs" role="group" aria-label="編集する所">${tabs.map(([k, label]) => `<button type="button" data-et="${k}" class="${editTab === k ? 'on' : ''}" aria-pressed="${editTab === k}">${label}</button>`).join('')}</div>
+        ${basic}${work}${career}${record}
         <div class="form-foot">
-          ${isNew ? '' : '<button type="button" class="btn btn-danger" id="delBtn" style="margin-right:auto">このスタッフを削除</button>'}
+          <p class="ff-note" id="dirtyNote" aria-live="polite">${dirty ? '保存していない変更があります' : ''}</p>
           <a class="btn" href="${isNew ? '#/staff' : '#/staff/' + esc(p.id)}" id="cancelBtn">やめる</a>
-          <button type="submit" class="btn btn-gold">保存する</button>
+          <button type="submit" class="btn btn-gold" id="saveBtn">保存する</button>
         </div>
       </form>`;
   }
@@ -1293,9 +1328,28 @@
   function bindEdit(id) {
     const form = $('#editForm'); if (!form) return;
     const rerender = () => { const y = window.scrollY; $('#view').innerHTML = viewEdit(id); bindEdit(id); window.scrollTo(0, y); };
+    const showTab = (k) => {
+      editTab = k;
+      form.querySelectorAll('[data-et]').forEach((b) => { const on = b.dataset.et === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      form.querySelectorAll('[data-es]').forEach((el) => { el.hidden = el.dataset.es !== k; });
+    };
+    form.querySelectorAll('[data-et]').forEach((b) => b.addEventListener('click', () => {
+      showTab(b.dataset.et);
+      const top = form.getBoundingClientRect().top + window.scrollY - (parseFloat(getComputedStyle(b.parentElement).top) || 0); // 下まで送っていた時は、開いた組の先頭から見せる
+      if (window.scrollY > top) window.scrollTo(0, top);
+    }));
+    // 直してほしい欄を開いて、その下に赤い1行を出す
+    const showErr = (el, msg) => {
+      const box = el.closest('.field, .rf'); clearErr(box);
+      showTab(el.closest('[data-es]').dataset.es);
+      box.insertAdjacentHTML('beforeend', `<p class="field-err" role="alert">${esc(msg)}</p>`); box.classList.add('is-err');
+      el.focus({ preventScroll: true }); box.scrollIntoView({ block: 'center' });
+    };
+    const clearErr = (box) => { if (!box || !box.classList.contains('is-err')) return; box.classList.remove('is-err'); box.querySelectorAll('.field-err').forEach((x) => x.remove()); };
 
     form.addEventListener('input', (e) => {
-      const el = e.target;
+      const el = e.target; if (el.type === 'file') return;
+      markDirty(); clearErr(el.closest('.field, .rf'));
       if (el.dataset.k) {
         const k = el.dataset.k;
         if (el.dataset.part) { draft[k] = bdValue(el.closest('.bd-pick')); return; }
@@ -1314,100 +1368,110 @@
     });
     form.addEventListener('click', (e) => {
       const add = e.target.closest('[data-add]'); const del = e.target.closest('[data-del]');
-      if (add) { const k = add.dataset.add; draft[k] = draft[k] || []; draft[k].push({ ...REPEATS[k].blank }); rerender(); }
-      if (del) { draft[del.dataset.del].splice(+del.dataset.i, 1); rerender(); }
+      if (add) { const k = add.dataset.add; draft[k] = draft[k] || []; draft[k].push({ ...REPEATS[k].blank }); markDirty(); rerender(); showNewRow(k); }
+      if (del) { draft[del.dataset.del].splice(+del.dataset.i, 1); markDirty(); rerender(); }
     });
+    const showNewRow = (k) => { // 足した行が見える所まで送る。PC はそのまま書き始められるようにする
+      const row = [...document.querySelectorAll(`[data-del="${k}"]`)].pop().closest('.row-edit'); row.scrollIntoView({ block: 'nearest' });
+      if (window.matchMedia('(hover:hover)').matches) row.querySelector('input,select,textarea').focus({ preventScroll: true });
+    };
     $('#photoIn').addEventListener('change', async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      try { draft.photo = await shrinkImage(f); rerender(); } catch (err) { alert('写真を読み込めませんでした。'); }
+      try { draft.photo = await shrinkImage(f); markDirty(); rerender(); } catch (err) { alert('写真を読み込めませんでした。'); }
     });
-    const pd = $('#photoDel'); if (pd) pd.addEventListener('click', () => { draft.photo = null; rerender(); });
-    const cb = $('#cancelBtn'); if (cb) cb.addEventListener('click', () => { draft = null; });
+    const pd = $('#photoDel'); if (pd) pd.addEventListener('click', () => { draft.photo = null; markDirty(); rerender(); });
     const db = $('#delBtn');
     if (db) db.addEventListener('click', async () => {
       if (!confirm(`${draft.nameEn} さんのデータを削除します。休暇申請と勤怠の記録も一緒に消え、元に戻せません。よろしいですか？\n（辞めた人は「状態: 退職」にすると記録が残ります）`)) return;
       const delId = draft.id; const next = staff.filter((x) => x.id !== delId);
-      try { await Store.deleteStaff(delId, next); staff = next; draft = null; toast('削除しました'); location.hash = '#/staff'; }
+      try { await Store.deleteStaff(delId, next); staff = next; draft = null; dirty = false; toast('削除しました'); location.hash = '#/staff'; }
       catch (err) { alert('削除できませんでした: ' + err.message); }
     });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!String(draft.nameEn || '').trim()) { alert('名前（英字）を入れてください。'); return; }
+      if (!String(draft.nameEn || '').trim()) { showErr(form.querySelector('[data-k="nameEn"]'), '英語の名前を入れてください。'); return; }
+      const half = [...form.querySelectorAll('input')].find((el) => el.validity.badInput); // 書きかけの日付・数字でない金額は、空で保存されてしまうので止める
+      if (half) { showErr(half, half.type === 'number' ? '数字だけで入れてください。' : '日付を最後まで入れてください。'); return; }
+      const lost = [...form.querySelectorAll('[data-loc]')].find((el) => el.value.trim() && draft[el.dataset.loc] && !hasLoc(draft[el.dataset.loc])); // 読めない場所は、これまで黙って空になっていた
+      if (lost) { showErr(lost, 'Google マップのリンクか、「11.5847,104.8991」の形で入れてください。'); return; }
+      const part = [...form.querySelectorAll('.bd-pick')].find((b) => { const t = b.querySelector('select').dataset; return String((t.r ? draft[t.r][+t.i][t.c] : draft[t.k]) || '')[0] === '?'; });
+      if (part) { const y = part.querySelector('[data-part="y"]'); showErr(y.value ? part.querySelector('[data-part="m"]') : y, y.value ? '月も選んでください。' : '年も選んでください。年が分からない時は、月日をメモに書いて、ここは空に戻します。'); return; }
+      // 書いてあるのに、名前などの大事な欄が空の行は、保存で黙って消えていた → どこを入れるかを知らせて止める
+      for (const k of Object.keys(NEED)) {
+        const def = REPEATS[k]; const at = (draft[k] || []).findIndex((r) => !NEED[k].some((c) => r[c]) && def.cols.some(([c]) => r[c] && r[c] !== def.blank[c]));
+        if (at >= 0) { showErr(form.querySelector(`[data-r="${k}"][data-i="${at}"][data-c="${NEED[k][0]}"]`), 'ここを入れるか、この行を消してください。'); return; }
+      }
       const clean = JSON.parse(JSON.stringify(draft)); delete clean._for;
-      // 空の行は保存しない
-      clean.education = (clean.education || []).filter((r) => r.school || r.period);
-      clean.qualifications = (clean.qualifications || []).filter((r) => r.name);
-      clean.trainings = (clean.trainings || []).filter((r) => r.title);
-      clean.gifts = (clean.gifts || []).filter((r) => r.item);
-      clean.salaryHistory = (clean.salaryHistory || []).filter((r) => r.amount);
-      clean.careerBefore = (clean.careerBefore || []).filter((r) => r.company || r.duty);
-      clean.careerAfter = (clean.careerAfter || []).filter((r) => r.role || r.duty);
-      clean.dreams = (clean.dreams || []).filter((r) => r.text);
-      clean.familyMembers = (clean.familyMembers || []).filter((r) => r.relation || r.name || r.birthday || r.note);
+      // 空の行は保存しない（もともと無い項目は、無いまま。開いて保存しただけで中身が変わらないように）
+      Object.keys(NEED).forEach((k) => { if (clean[k]) clean[k] = clean[k].filter((r) => NEED[k].some((c) => r[c])); });
       ['homeLocation', 'villageLocation'].forEach((k) => { if (clean[k] && !hasLoc(clean[k])) clean[k] = null; });
       // 2月30日のような、ない日付は止める
-      const badDate = [clean.birthday, ...clean.familyMembers.map((r) => r.birthday)].find((s) => {
+      const noDay = (s) => {
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); if (!m) return false;
         const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getMonth() !== +m[2] - 1;
-      });
-      if (badDate) { alert(`${badDate} という日付はありません。日を選び直してください。`); return; }
-      clean.notes = (clean.notes || []).filter((r) => r.text);
-      clean.devices = (clean.devices || []).filter((r) => r.no || r.model || r.serial || r.phone || r.appleId);
-      clean.events = (clean.events || []).filter((r) => r.title || r.detail || r.amount);
+      };
+      const badFam = (draft.familyMembers || []).findIndex((r) => noDay(r.birthday));
+      const badBd = noDay(clean.birthday) ? form.querySelector('[data-k="birthday"][data-part="d"]') : badFam >= 0 ? form.querySelector(`[data-r="familyMembers"][data-i="${badFam}"][data-part="d"]`) : null;
+      if (badBd) { showErr(badBd, 'この日付はありません。日を選び直してください。'); return; }
       const isNew = id === 'new';
       if (isNew && CLOUD) {
         clean.id = String(clean.id || '').trim().toUpperCase();
-        if (!/^STAFF-\d{3,}$/.test(clean.id)) { alert('スタッフIDは「STAFF-006」のような形で入れてください。'); return; }
-        if (byId(clean.id)) { alert(`${clean.id} はすでに使われています。別の番号にしてください。`); return; }
+        if (!/^STAFF-\d{3,}$/.test(clean.id)) { showErr(form.querySelector('[data-k="id"]'), '「STAFF-006」のような形で入れてください。'); return; }
+        if (byId(clean.id)) { showErr(form.querySelector('[data-k="id"]'), `${clean.id} はすでに使われています。別の番号にしてください。`); return; }
       }
-      if (await persist(clean, isNew)) { draft = null; toast('保存しました'); location.hash = '#/staff/' + clean.id; }
+      const sb = $('#saveBtn'); sb.disabled = true; sb.textContent = '保存しています…'; // 電波が遅い時に、続けて押されないように
+      const ok = await persist(clean, isNew); sb.disabled = false; sb.textContent = '保存する';
+      if (ok) { draft = null; dirty = false; toast('保存しました'); location.hash = '#/staff/' + clean.id; }
     });
   }
 
-  // ---------- 画面: 誕生日カレンダー ----------
+  // ---------- 画面: 誕生日カレンダー（今月から12か月。人のいない月は続いている分を1行にまとめる） ----------
   function viewBirthdays() {
-    const act = active(); const nowM = todayYMD().getMonth();
+    const t = todayYMD(), nowM = t.getMonth(), ev = birthdayEvents(active());
+    const rows = [];
+    for (let i = 0; i < 12; i++) {
+      const m = (nowM + i) % 12, year = t.getFullYear() + (nowM + i > 11 ? 1 : 0);
+      const list = ev.filter((e) => parseYMD(e.bd).getMonth() === m).sort((a, b) => parseYMD(a.bd).getDate() - parseYMD(b.bd).getDate());
+      const last = rows[rows.length - 1];
+      if (!list.length && last && !last.list.length && i > 1) last.to = m; else rows.push({ m, to: m, year, list });
+    }
+    let shown = t.getFullYear();
+    const person = (e) => {
+      const d = daysToBirthday(e.bd), a = age(e.bd), past = d > 0 && parseYMD(e.bd).getMonth() === nowM && parseYMD(e.bd).getDate() < t.getDate();
+      const when = d === 0 ? `今日で${a}歳` : past ? `${a}歳になりました` : `${a + 1}歳に${d <= NEAR ? `・<b>あと${d}日</b>` : ''}`;
+      return `<a class="bd-p ${past ? 'is-past' : ''}" href="#/staff/${esc(e.p.id)}"><span class="bd-d">${parseYMD(e.bd).getDate()}<small>日</small></span>${avatar(e.p, 'av-40')}<span class="pl-t"><b>${esc(e.p.nickname || e.p.nameEn)}${esc(e.who)}</b><small>${when}</small></span></a>`;
+    };
     return `
-      <div class="page-head"><div><h1 class="page-title">誕生日カレンダー</h1><p class="page-sub">在籍・休職中のスタッフと、その家族（奥さん・子どもなど）。プレゼントの準備に使ってください。</p></div></div>
-      <div class="months">${Array.from({ length: 12 }, (_, m) => {
-        const list = birthdayEvents(act).filter((e) => parseYMD(e.bd).getMonth() === m)
-          .sort((a, b) => parseYMD(a.bd).getDate() - parseYMD(b.bd).getDate());
-        return `<section class="card month ${m === nowM ? 'now' : ''}"><h3>${m + 1}月<span>${list.length ? list.length + '人' : ''}</span></h3>
-          ${list.map((e) => `<a class="bd-item ${e.who ? 'is-family' : ''}" href="#/staff/${esc(e.p.id)}"><span class="d">${parseYMD(e.bd).getDate()}日</span>${avatar(e.p, 'av-40')}<span>${esc(e.p.nickname || e.p.nameEn)}${e.who ? `<span class="fam-tag">${esc(e.who)}</span>` : ''}<br><span style="font-size:11.5px;color:var(--ink-3)">${age(e.bd) + (daysToBirthday(e.bd) === 0 ? 0 : 1)}歳に</span></span></a>`).join('') || '<p class="empty">—</p>'}
-        </section>`; }).join('')}</div>`;
+      ${ui.pageHead('誕生日カレンダー', '在籍・休職中のスタッフと、その家族（奥さん・子どもなど）。プレゼントの準備に使ってください。')}
+      <div class="card bd-year">${rows.map((r, i) => {
+        const y = r.year !== shown ? `${shown = r.year}年` : i === 0 ? '今月' : '';
+        return `<section class="bd-m ${r.list.length ? '' : 'is-empty'}"><h2>${r.m + 1}月${r.to !== r.m ? `〜${r.to + 1}月` : ''}${y ? `<small>${y}</small>` : ''}</h2>${r.list.length ? `<div class="bd-ps">${r.list.map(person).join('')}</div>` : '<p>誕生日の人はいません</p>'}</section>`; }).join('')}</div>`;
   }
 
   // ---------- 画面: データと設定 ----------
   function viewSettings() {
     const nSample = staff.filter((p) => p.sample).length;
+    // 1項目＝1行（左に説明・右に操作）
+    const row = (title, body, acts = '') => `<section><div><h2>${title}</h2>${body}</div>${acts ? `<div class="of-btns">${acts}</div>` : ''}</section>`;
+    const save = `<button class="btn btn-gold" id="exportBtn">${icon('download')}控えを保存する</button>`;
     if (CLOUD) return `
-      <div class="page-head"><div><h1 class="page-title">データと設定</h1></div></div>
-      <div class="note-box" style="margin-bottom:16px"><b>本番につながっています</b>
-        <ul><li>データは Supabase に保存され、日本メンバーのログインでだけ見られます。</li>
-        <li>自動バックアップがないため、週に1回「書き出す」で Google ドライブへ保管してください。</li></ul></div>
-      <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>バックアップ</h2>
-        <p class="page-sub">個人情報を含みます。共有リンクの付いたフォルダには置かないでください。</p>
-        <button class="btn btn-dark" id="exportBtn">書き出す（JSON）</button>
-      </section>`;
+      ${ui.pageHead('データと設定')}
+      <div class="card of-set">
+        ${row('データの置き場所', '<p>本番につながっています。データは会社のクラウドに保存され、日本メンバーのログインでだけ見られます。</p>')}
+        ${row('控え（バックアップ）', '<p>自動の控えはありません。<b>週に1回</b>、「控えを保存する」を押して、できたファイルを Google ドライブへ保管してください。</p><p>個人情報を含みます。共有リンクの付いたフォルダには置かないでください。</p>', save)}
+      </div>`;
     return `
-      <div class="page-head"><div><h1 class="page-title">データと設定</h1></div></div>
-      <div class="note-box" style="margin-bottom:16px"><b>試作版について</b>
-        <ul>
+      ${ui.pageHead('データと設定')}
+      <div class="card of-set">
+        ${row('この名鑑は見本です', `<ul>
           <li>いま入っている人物はすべて<b>架空のサンプル</b>です（${nSample}人）。</li>
           <li>入力したデータは<b>このパソコンのこのブラウザの中だけ</b>に保存されます。ほかの人やほかのパソコンからは見えません。</li>
           <li>本番では、日本メンバーごとのログインと閲覧権限を付け、データは暗号化されたクラウドの台帳に置きます。</li>
-        </ul></div>
-      <div class="settings-grid">
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>サンプルを消す</h2>
-          <p class="page-sub">本物のスタッフを入れる前に、架空のサンプルを消せます。</p>
-          <button class="btn btn-danger" id="clearSample" ${nSample ? '' : 'disabled'}>サンプル ${nSample}人を消す</button>
-          <button class="btn" id="restoreSample" style="margin-left:6px">サンプルを入れ直す</button>
-        </section>
-        <section class="card card-pad"><h2 class="card-title"><span class="mark"></span>バックアップ</h2>
-          <p class="page-sub">ファイルに書き出して保管・別のパソコンへ移せます（個人情報を含むので扱いに注意）。</p>
-          <button class="btn btn-dark" id="exportBtn">書き出す（JSON）</button>
-          <label class="btn" style="margin-left:6px"><input type="file" id="importIn" accept="application/json,.json" hidden>読み込む</label>
-        </section>
+        </ul>`)}
+        ${row('控え（バックアップ）', '<p>ファイルに保存して保管・別のパソコンへ移せます。個人情報を含むので、扱いに注意してください。</p>',
+          `<label class="btn of-file"><input type="file" id="importIn" accept="application/json,.json" class="vh">${icon('undo')}控えから戻す</label>${save}`)}
+        ${row('サンプル', '<p>本物のスタッフを入れる前に、架空のサンプルを消せます。</p>',
+          `<button class="btn" id="restoreSample">サンプルを入れ直す</button><button class="btn btn-danger" id="clearSample" ${nSample ? '' : 'disabled'}>サンプル ${nSample}人を消す</button>`)}
       </div>`;
   }
   function bindSettings() {
@@ -1423,10 +1487,12 @@
       if (saveAllDemo()) { toast('サンプルを入れ直しました'); route(); }
     });
     $('#exportBtn').addEventListener('click', () => {
+      if (staffErr || inboxErr) { alert('スタッフか休暇申請を読めていないため、控えを作れません。ページを開き直してから、もう一度押してください。'); return; }
       const blob = new Blob([JSON.stringify({ app: 'samurai-staff', version: 1, exportedAt: new Date().toISOString(), staff, leaves }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       const t = todayYMD(); a.download = `staff_${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}.json`;
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('控えのファイルを保存しました');
     });
     const imp = $('#importIn');
     if (imp) imp.addEventListener('change', (e) => {
@@ -1437,8 +1503,8 @@
           const data = JSON.parse(fr.result); const list = Array.isArray(data) ? data : data.staff;
           if (!Array.isArray(list) || !list.every(isValidPerson)) throw new Error('形式');
           if (!confirm(`${list.length}人分のデータで置き換えます。いまのデータは消えます。よろしいですか？`)) return;
-          staff = list; if (saveAllDemo()) { toast('読み込みました'); route(); }
-        } catch (err) { alert('このファイルは読み込めません。'); }
+          staff = list; if (saveAllDemo()) { toast('控えから戻しました'); route(); }
+        } catch (err) { alert('このファイルは読み込めません。「控えを保存する」で作ったファイルを選んでください。'); }
       };
       fr.readAsText(f);
     });
@@ -1466,35 +1532,9 @@
   // リンクは Supabase の portal_links から読む（役割に合うものだけが届く）。画面のファイルには行き先を書かない
   let portalRows = null;
   let portalToday = null, portalTodayAt = 0; // 今日の数字: null＝まだ／'none'＝出さない（デモ・読めない）／読めたもの
-  function viewPortalToday() {
-    if (portalToday === 'none') return '';
-    if (portalToday === null) return '<h2 class="sec-head">今日</h2><div class="skeleton-row"><i></i><i></i><i></i><i></i></div>';
-    const t = portalToday;
-    return `<h2 class="sec-head">今日<small>プノンペン ${esc(String(t.at || ''))} 時点</small></h2>
-      <div class="today-grid">${t.cards.map((c) => `
-        <div class="today-card"><div class="today-head"><span class="today-ico">${esc(c.icon || '')}</span><b>${esc(c.title || '')}</b></div>
-          ${(c.lines || []).slice(0, 12).map((l) => `<div class="today-line">${esc(l)}</div>`).join('')}</div>`).join('')}
-      </div>`;
-  }
   // ---------- ゲーム「Shine Quest」2026-12-25 Daisuke「どのくらいの人がやってくれてるか、パッと分かると嬉しい」 ----------
   let gameData = null, gameAt = 0; // null＝まだ／'none'＝読めない／読めたもの
   const GAME_SRC = { fb: 'Facebook', team: '社内の連絡', tg: 'Telegram', tgqr: 'Telegram の画像の QR', fbqr: 'Facebook の画像の QR', flyer: 'チラシの QR', qr: '画像の QR', direct: 'リンクを直接', tiktok: 'TikTok', copy: 'リンクのコピー', ig: 'Instagram', myshop: 'ゲームのシェア（自分の店）' };
-  function viewGame() {
-    if (gameData === null) return '<h2 class="sec-head">ゲーム</h2><div class="skeleton-row"><i></i><i></i><i></i></div>';
-    const link = '<a href="https://shinequest.pages.dev/?lang=ja&src=staff" target="_blank" rel="noopener noreferrer">ゲームを開く ↗</a>';
-    if (gameData === 'none') return `<h2 class="sec-head">ゲーム<small>数字を読めませんでした</small>${link}</h2>`;
-    const src = (gameData.src || []).filter((s) => s.k !== 'note'); // note からの分は出さない（2026-12-25 Daisuke）
-    const g = gameData, n = (v) => Number(v || 0).toLocaleString('ja-JP'), t = g.n.today, w = g.n.week, all = g.n.all, top = Math.max(1, ...g.days.map((d) => Number(d.n) || 0));
-    const card = (ico, title, lines) => `<div class="today-card"><div class="today-head"><span class="today-ico">${ico}</span><b>${title}</b></div>${lines}</div>`;
-    const line = (s) => `<div class="today-line">${s}</div>`;
-    return `<h2 class="sec-head">ゲーム<small>Shine Quest・${esc(String(g.at || ''))} 時点</small>${link}</h2>
-      <div class="today-grid">
-        ${card('🎮', '遊んだ人', `<div class="game-big">${n(t.people)}<small>人（今日）</small></div>${line(`今週 ${n(w.people)}人・累計 ${n(all.people)}人`)}${line(`今週はじめて ${n(w.fresh)}人／別の日にも来た人 ${n(g.back)}人`)}${line(`遊んだ回数 今日 ${n(t.plays)}回・今週 ${n(w.plays)}回`)}`)}
-        ${card('📈', 'この7日の人数', `<div class="game-bars" role="img" aria-label="${esc(g.days.map((d) => `${d.d} ${d.n}人`).join('、'))}">${g.days.map((d) => `<div><b>${n(d.n)}</b><i style="height:${Math.round((Number(d.n) || 0) / top * 64)}px"></i><small>${esc(String(d.d))}</small></div>`).join('')}</div>`)}
-        ${card('📣', '広がり（今週）', `${line(`シェアを押した人 ${n(w.shares)}人`)}${line(`ページのフォロー案内を押した人 ${n(w.follows)}人`)}${line(`予約を押した人 ${n(w.books)}人`)}${line(`最高点 ${g.best ? n(g.best) + '点' : 'まだなし'}`)}`)}
-        ${card('🚪', 'どこから来たか（今週）', src.length ? src.map((s) => line(`${esc(GAME_SRC[s.k] || String(s.k))} ${n(s.n)}人`)).join('') : line('まだ記録がありません'))}
-      </div><p class="loc-note">人数はスマホの台数で数えています（同じ人でも、別のスマホやブラウザなら別の人）。1週間は月曜から。最後まで遊ばなかった回は、2日たつと数から消えます。</p>`;
-  }
   async function loadGame() {
     if (gameAt && Date.now() - gameAt < 180000) return; // 3分に1回まで
     gameAt = Date.now();
@@ -1510,6 +1550,7 @@
   function localAlerts() {
     if (!ME || ME.role !== 'admin') return [];
     const out = [];
+    if (inboxErr) out.push({ key: 'inbox', icon: '✉', title: '休暇申請・自己申告', tone: 'warn', summary: '読めませんでした', href: '#/leaves', lines: ['開き直して確かめてください'] });
     const lv = pendingCount();
     if (lv) out.push({ key: 'leaves', icon: '✉', title: '休暇の承認待ち', tone: 'warn', summary: `${lv}件`, href: '#/leaves', lines: [] });
     const sr = srLatestPending().length;
@@ -1523,37 +1564,9 @@
     const remote = (portalToday && portalToday !== 'none' && Array.isArray(portalToday.alerts)) ? portalToday.alerts : [];
     return remote.concat(localAlerts()).slice().sort((a, b) => (TONE_RANK[a.tone] ?? 1) - (TONE_RANK[b.tone] ?? 1));
   }
-  // ホームの在庫カード：少ない品目を写真つきで（2026-12-12 Daisuke「トップの少ない品目は文字だけ。写真を入れてほしい」）
-  // 在庫の画面と同じ portal_inventory を使う。まだ読めていない時・読めない時は、今までどおり文字の行を出す
-  function invLowHtml() {
-    if (!invData || invData === 'error' || !Array.isArray(invData.items)) return '';
-    const low = invData.items.filter((x) => x.low);
-    if (!low.length) return '';
-    return `<ul class="alert-lines alert-inv">${low.slice(0, 8).map((x) => `<li>
-        <span class="ai-ph">${/^https:\/\//.test(String(x.photo || '')) ? `<img src="${esc(x.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '📦'}</span>
-        <span class="ai-name">${esc(x.name)}</span>
-        <span class="ai-num">${x.count === null ? '未計数' : `${esc(String(x.count))}${esc(x.unit)}`}<small>／ライン ${esc(String(x.line))}</small></span>
-      </li>`).join('')}</ul>`;
-  }
-  function viewAlerts() {
-    if (portalToday === null) return '<h2 class="sec-head">対応が必要</h2><div class="skeleton-row"><i></i><i></i></div>';
-    const list = allAlerts();
-    const hot = list.filter((a) => a.tone !== 'ok'), calm = list.filter((a) => a.tone === 'ok');
-    const card = (a) => {
-      const tag = a.href ? 'a' : 'div';
-      return `<${tag} class="alert-card tone-${esc(a.tone || 'warn')}"${a.href ? ` href="${esc(safeUrl(a.href))}"` : ''}>
-        <div class="alert-top"><span class="alert-ico">${esc(a.icon || '')}</span><span class="alert-title">${esc(a.title || '')}</span>${a.href ? '<span class="alert-go">›</span>' : ''}</div>
-        <div class="alert-sum">${esc(a.summary || '')}</div>
-        ${a.key === 'inventory' && invLowHtml() ? invLowHtml() : ((a.lines || []).length ? `<ul class="alert-lines">${a.lines.slice(0, 8).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '')}
-      </${tag}>`;
-    };
-    return `<h2 class="sec-head">対応が必要${hot.length ? `<span class="sec-count">${hot.length}</span>` : ''}</h2>
-      ${hot.length ? `<div class="alert-grid">${hot.map(card).join('')}</div>` : '<div class="all-clear">✓ いま急いで対応が必要なものはありません</div>'}
-      ${calm.length ? `<div class="calm-row">${calm.map((a) => `<span class="calm-chip">${esc(a.icon || '')} ${esc(a.title)}：${esc(a.summary || '')}</span>`).join('')}</div>` : ''}`;
-  }
   // メニューのバッジ（ホームの赤い数・在庫の少ない数）
   function updateAlertBadges() {
-    const hot = allAlerts().filter((a) => a.tone === 'alert').length;
+    const hot = HomeView.count(allAlerts(), pendingCount()); // ホームの「やること」と同じ数
     const inv = (portalToday && portalToday !== 'none' && Array.isArray(portalToday.alerts)) ? portalToday.alerts.find((a) => a.key === 'inventory') : null;
     const invLow = inv && inv.tone === 'alert';
     const set = (id, n, show) => { const el = document.getElementById(id); if (!el) return; if (n != null) el.textContent = n; el.hidden = !show; };
@@ -1598,19 +1611,16 @@
     return days === 1 ? 'きのう' : `${days}日前`;
   };
   function viewPortalLoc() {
-    if (!CLOUD || !ME || (ME.role !== 'admin' && ME.role !== 'exec') || portalLoc === 'none') return '';
-    if (portalLoc === null) return '<h2 class="portal-sec">📍 みんなの場所</h2><p class="portal-today-wait">読み込み中…</p>';
+    if (!ME || (ME.role !== 'admin' && ME.role !== 'exec') || portalLoc === 'none') return '';
+    if (portalLoc === null) return '<section class="h-loc"><h2>みんなの場所</h2><div class="skeleton-list"><i></i></div></section>';
     const ps = portalLoc.people || [];
-    return `<h2 class="portal-sec">📍 みんなの場所（最後に打刻した場所・${esc(String(portalLoc.at || ''))} 時点）</h2>
-      ${ps.length ? `<div id="loc-map" class="loc-map" role="img" aria-label="スタッフの最後の打刻場所の地図"></div>
-      <div class="loc-list">${ps.map((p, i) => `
+    return `<section class="h-loc"><h2>みんなの場所<small>最後に出勤・退勤を押した所・${esc(String(portalLoc.at || ''))} 時点</small></h2>
+      ${ps.length ? `<div class="card h-locbox"><div class="loc-list">${ps.map((p, i) => `
         <a class="loc-row" href="https://www.google.com/maps?q=${encodeURIComponent(p.lat + ',' + p.lng)}" target="_blank" rel="noopener noreferrer" data-loc="${i}">
           <span class="loc-dot ${p.working ? 'is-work' : ''}"></span>
-          <b>${esc(p.name)}</b>
-          <span>${p.working ? '仕事中（出勤）' : (p.kind === 'out' ? '退勤' : '出勤')}・${esc(locAgo(p))} ${esc(p.time || '')}</span>
-          <span class="portal-out">↗</span>
-        </a>`).join('')}</div>` : `<p class="empty">直近${esc(String(portalLoc.days || 14))}日に位置つきの打刻がありません。</p>`}
-      <p class="loc-note">出勤・退勤ボタンを押した場所です。今どこにいるか（動いている場所）は、iPhone の「探す」→「人を探す」で見てください。</p>`;
+          <span class="loc-txt"><b>${esc(p.name)}</b><small>${p.working ? '仕事中' : (p.kind === 'out' ? '退勤' : '出勤')}・${esc(locAgo(p))} ${esc(p.time || '')}</small></span>${icon('out', 'go')}
+        </a>`).join('')}<p class="loc-note">いま動いている場所は、iPhone の「探す」→「人を探す」で見られます。</p></div>
+        <div id="loc-map" class="loc-map" role="img" aria-label="スタッフの最後の打刻場所の地図"></div></div>` : `<div class="card card-pad empty">直近${esc(String(portalLoc.days || 14))}日に位置つきの打刻がありません。</div>`}</section>`;
   }
   async function drawLocMap() {
     const el = document.getElementById('loc-map');
@@ -1622,15 +1632,15 @@
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(teamMap);
     const pts = [], marks = [];
     portalLoc.people.forEach((p) => {
-      const m = L.circleMarker([p.lat, p.lng], { radius: 9, weight: 2, color: '#fff', fillColor: p.working ? '#c8102e' : '#6b7280', fillOpacity: 0.95 }).addTo(teamMap);
+      const m = L.circleMarker([p.lat, p.lng], { radius: 9, weight: 2, color: '#fff', fillColor: p.working ? '#256b42' : '#6b7280', fillOpacity: 0.95 }).addTo(teamMap);
       m.bindTooltip(p.name, { permanent: true, direction: 'top', offset: [0, -8] });
       pts.push([p.lat, p.lng]); marks.push(m);
     });
-    if (pts.length === 1) teamMap.setView(pts[0], 15); else teamMap.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
+    if (pts.length === 1) teamMap.setView(pts[0], 15); else teamMap.fitBounds(pts, { paddingTopLeft: [44, 56], paddingBottomRight: [44, 24], maxZoom: 16 });
     document.querySelectorAll('[data-loc]').forEach((a) => a.addEventListener('mouseenter', () => { const m = marks[+a.dataset.loc]; if (m) m.openTooltip(); }));
   }
   async function loadPortalLoc() {
-    if (!CLOUD || !ME || (ME.role !== 'admin' && ME.role !== 'exec')) return;
+    if (!ME || (ME.role !== 'admin' && ME.role !== 'exec')) return;
     if (portalLocAt && Date.now() - portalLocAt < 120000) { drawLocMap(); return; } // 2分に1回まで読み直す
     portalLocAt = Date.now();
     const who = ME; let t;
@@ -1652,32 +1662,33 @@
     return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
   }
   function viewPortal() {
-    const name = ME ? String(ME.displayName || '').replace(/（.*?）$/, '') : '';
-    let head = `<section class="hero">
-        <div><p class="hero-date">${esc(todayLabel())}・Samurai Motors</p>
-          <h1 class="hero-title">${esc(greet())}、${esc(name)}さん</h1></div>
-        <span class="role-chip">${esc(ROLE_LABEL[ME && ME.role] || '')}</span>
-      </section>`;
-    head += viewAlerts();
-    head += viewPortalToday();
-    head += viewGame();
-    // 2026-12-09 Daisuke「数字とか経営者が必要なやつを最初に、その下にスタッフがどこにいるかの地図。スクロールして下に行けばいい」→ 地図はタイルの下
-    const tail = viewPortalLoc();
-    if (portalRows === null) return head + '<h2 class="sec-head">リンク</h2><div class="skeleton-row"><i></i><i></i><i></i></div>' + tail;
-    if (portalRows === 'error') return head + '<p class="empty">リンクを読めませんでした。通信を確かめて、もう一度開いてください。</p>' + tail;
-    if (!portalRows.length) return head + tail;
-    const sections = [];
-    portalRows.forEach((r) => { let s = sections.find((x) => x.name === r.section); if (!s) sections.push(s = { name: r.section, rows: [] }); s.rows.push(r); });
-    return head + sections.map((s) => `
-      <h2 class="sec-head">${esc(s.name)}</h2>
-      <div class="portal-grid">${s.rows.map((r) => { const u = safeUrl(String(r.url || '')); const out = u.startsWith('https://'); const num = tileNum(r); return `
-        <a class="portal-tile${num ? ' has-num' : ''}" href="${esc(u)}"${out ? ' target="_blank" rel="noopener noreferrer"' : ''}${num && r.note ? ` title="${esc(r.note)}"` : ''}>
-          <span class="portal-ico">${esc(r.icon || '•')}</span>
-          <span class="portal-txt"><b>${esc(r.title)}</b>${num ? `<strong class="portal-num">${esc(num.v)}</strong>${num.s ? `<small>${esc(num.s)}</small>` : ''}` : (r.note ? `<small>${esc(r.note)}</small>` : '')}</span>
-          ${out ? '<span class="portal-out">↗</span>' : ''}
-        </a>`; }).join('')}
-      </div>`).join('') + tail;
+    return HomeView.html(homeCtx());
   }
+  // ホームに渡す材料（2026-12-25 から、見た目は home.js。ここは中身をそろえるだけ）
+  const homeOpen = new Set(); let homeGame = false;
+  function homeCtx() {
+    const rows = Array.isArray(portalRows) ? portalRows : [];
+    const face = (p) => (p ? avatar(p, 'av-40') : icon('leave'));
+    const md = (d) => { const x = parseYMD(d); return x ? `${x.getMonth() + 1}/${x.getDate()}` : ''; };
+    return {
+      name: ME ? String(ME.displayName || '').replace(/（.*?）$/, '') : '', hello: greet(), date: todayLabel(),
+      tiles: portalTiles, game: gameData, gameSrc: GAME_SRC, gameOpen: homeGame, onGame: (v) => { homeGame = v; }, today: portalToday, inv: invData, rows, rowsState: portalRows,
+      alerts: portalToday === null ? [] : allAlerts(), num: tileNum, wide: window.matchMedia('(min-width:901px)').matches, openSecs: homeOpen,
+      leaves: ME && ME.role === 'admin' ? leaves.filter((r) => r.status === 'pending').map((r) => { const p = byId(r.staff_id); const w = md(r.start_date) + (r.end_date !== r.start_date ? `〜${md(r.end_date)}` : '');
+        return { name: p ? (p.nickname || p.nameEn || 'スタッフ') : 'スタッフ', face: face(p), sub: [LEAVE_KIND[r.kind], r.reason].filter(Boolean).join('・'), when: w, days: leaveSpan(r) }; }) : [],
+      loc: viewPortalLoc(),
+    };
+  }
+  // 「さがす」に出すもの: 名鑑の画面（この人のメニューに出ているもの）・道具・スタッフ
+  Finder.setSource(() => {
+    if (!ME || ME.role === 'staff' || $('#app').hidden) return [];
+    const pages = [...document.querySelectorAll('#nav a')].filter((a) => !a.closest('[hidden]') && getComputedStyle(a).display !== 'none' && getComputedStyle(a.parentElement).display !== 'none')
+      .map((a) => ({ title: a.querySelector('span').textContent.trim(), url: a.getAttribute('href'), icon: a.querySelector('use').getAttribute('href').slice(3), group: '画面', note: '', first: true }));
+    const tools = (Array.isArray(portalRows) ? portalRows : []).filter((r) => !pages.some((p) => p.url === r.url)).map((r) => ({ title: r.title, note: r.note || '', url: r.url, icon: iconOf(r.icon), group: r.section, tool: r.title }));
+    const people = ME.role === 'admin' ? staff.map((p) => ({ title: p.nickname ? `${p.nickname}（${p.nameEn || ''}）` : (p.nameEn || ''), note: [p.role, p.nameKm].filter(Boolean).join('・'), url: `#/staff/${p.id}`, icon: 'people', group: 'スタッフ' })) : [];
+    return [...pages, ...people, ...tools];
+  });
+  document.querySelectorAll('.side-find,.topbar-find').forEach((b) => b.addEventListener('click', () => { setDrawer(false); if (portalRows === null) bindPortal(); Finder.open(); }));
   // ---------- タイルの数字 2026-12-09 ----------
   // Daisuke「数字で置けるものは数字を置いてもらった方が分かりやすい。パッと詳細を見たかったら飛ぶ」
   // どのタイルにどの数字を出すかは portal_links の metric（合言葉）で決める。数字は v7-operations の窓口 portal_tiles が、
@@ -1717,70 +1728,68 @@
   // 読むだけ。数を入れるのは現場の棚卸し（現場アプリ）。少ないもの（ライン以下）を上に赤で出す
   let invData = null, invAt = 0, invFilter = 'all'; // null＝まだ／'error'＝読めない／読めたもの
   function viewInventory() {
-    const head = `<div class="page-head"><div><h1 class="page-title">在庫</h1>
-      <p class="page-sub">洗車用品の数です。数は金曜の棚卸し（現場アプリ）で入ります。少ないライン以下は赤になります。</p></div></div>`;
+    const head = ui.pageHead('在庫', '洗車用品の数です。金曜の棚卸し（現場アプリ）で入ります。決めた数まで減ると、赤になります。');
     if (invData === null) return head + '<div class="skeleton-list"><i></i><i></i><i></i><i></i></div>';
-    if (invData === 'error') return head + '<div class="card card-pad empty">在庫を読めませんでした。通信を確かめて、もう一度開いてください。</div>';
+    if (invData === 'error') return head + ui.empty('box', '在庫を読めませんでした', '通信を確かめて、もう一度読んでください。', `<button class="btn" id="invRetry">${icon('refresh')}もう一度読む</button>`);
     const items = invData.items || [];
+    if (!items.length) return head + ui.empty('box', '在庫の品目がまだありません', '現場アプリの棚卸しで数えると、ここに出ます。');
     const low = items.filter((x) => x.low).length;
-    const unknown = items.filter((x) => x.count === null).length;
     const shown = invFilter === 'low' ? items.filter((x) => x.low) : items;
-    const lc = invData.lastCounted ? fmtDate(invData.lastCounted) : '—';
     const bar = (x) => {
-      if (x.count === null) return '<div class="inv-bar is-none"><i style="width:0"></i></div>';
+      if (x.count === null) return '<span class="inv-bar is-none"></span>';
       const full = Math.max(x.line * 2, x.count, 1);
-      return `<div class="inv-bar ${x.low ? 'is-low' : ''}"><i style="width:${Math.round(Math.min(1, x.count / full) * 100)}%"></i><b style="left:${Math.round(x.line / full * 100)}%" title="少ないライン"></b></div>`;
+      return `<span class="inv-bar" title="縦の線まで減ったら補充"><i style="width:${Math.round(Math.min(1, x.count / full) * 100)}%"></i><b style="left:${Math.round(x.line / full * 100)}%"></b></span>`;
     };
+    const photo = (x) => (/^https:\/\//.test(String(x.photo || '')) ? `<button type="button" class="inv-ph" data-zoom="${esc(x.photo)}" data-cap="${esc(x.name)}" aria-label="${esc(x.name)}の写真を大きく見る"><img src="${esc(x.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>` : `<span class="inv-ph">${icon('box')}</span>`);
+    // 数えた日は、上の「最後の棚卸し」と違う品目にだけ出す（毎行同じ日付が並んで、品名と数が埋もれていた）
+    const old = (x) => (x.counted && x.counted !== invData.lastCounted ? `<em>${plainDay(x.counted)}に数えた</em>` : '');
     return head + `
-      <div class="inv-summary">
-        <div class="inv-stat ${low ? 'tone-alert' : 'tone-ok'}"><span>少ない品目</span><b>${low}</b></div>
-        <div class="inv-stat"><span>品目</span><b>${items.length}</b></div>
-        <div class="inv-stat ${invData.countedThisWeek ? '' : 'tone-warn'}"><span>最後の棚卸し</span><b class="inv-date">${esc(lc)}</b><small>${invData.countedThisWeek ? '今週は数えました' : '今週はまだです'}</small></div>
-      </div>
-      <div class="seg" role="tablist">
-        <button class="seg-btn ${invFilter === 'all' ? 'on' : ''}" data-invf="all">すべて（${items.length}）</button>
-        <button class="seg-btn ${invFilter === 'low' ? 'on' : ''}" data-invf="low">少ないものだけ（${low}）</button>
+      <div class="inv-sum">
+        ${low ? `<p class="inv-low"><b>${low}</b>品目が少ない</p>` : `<p class="inv-low is-ok">${icon('checkc')}少ないものはありません</p>`}
+        <p class="inv-last"><small>最後の棚卸し</small><b>${invData.lastCounted ? dayText(invData.lastCounted) : 'まだありません'}</b>${invData.countedThisWeek ? '<span>今週は数えました</span>' : '<span class="badge badge-warn">今週はまだです</span>'}</p>
+        <div class="seg">${[['all', `すべて（${items.length}）`], ['low', `少ないものだけ（${low}）`]].map(([k, l]) => `<button class="${invFilter === k ? 'on' : ''}" data-invf="${k}" aria-pressed="${invFilter === k}">${l}</button>`).join('')}</div>
       </div>
       ${shown.length ? `<div class="card inv-list">${shown.map((x) => `
         <div class="inv-row ${x.low ? 'is-low' : ''}">
-          <div class="inv-ph">${/^https:\/\//.test(String(x.photo || '')) ? `<img src="${esc(x.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-zoom="${esc(x.photo)}" data-cap="${esc(x.name)}">` : '<span>📦</span>'}</div>
-          <div class="inv-name"><b>${esc(x.name)}</b><small>少ないライン ${esc(String(x.line))}${esc(x.unit)}${x.counted ? `・${esc(fmtDate(x.counted))} に数えた` : ''}</small></div>
+          ${photo(x)}
+          <p class="inv-name"><b>${esc(x.name)}</b><small>${esc(String(x.line))}${esc(x.unit)}以下で補充</small>${old(x)}</p>
           ${bar(x)}
-          <div class="inv-count">${x.count === null ? '<span class="inv-na">未計数</span>' : `<b>${esc(String(x.count))}</b><small>${esc(x.unit)}</small>`}${x.low ? '<span class="badge badge-alert">補充</span>' : ''}</div>
-        </div>`).join('')}</div>` : '<div class="card card-pad empty">少ない品目はありません。</div>'}
-      ${unknown ? `<p class="inv-note">「未計数」は、まだ棚卸しで数えていない品目です。</p>` : ''}
-      <p class="inv-note">${esc(String(invData.at || ''))} 時点（数分ごとに読み直します）</p>`;
+          <p class="inv-n">${x.low ? '<span class="badge badge-alert">補充</span>' : ''}${x.count === null ? '<span class="inv-na">まだ数えていない</span>' : `<b>${esc(String(x.count))}</b><small>${esc(x.unit)}</small>`}</p>
+        </div>`).join('')}</div>` : ui.empty('checkc', '少ないものはありません')}
+      <p class="of-foot">${esc(String(invData.at || ''))} 時点（数分ごとに読み直します）</p>`;
   }
   function bindInventory() {
     document.querySelectorAll('[data-invf]').forEach((b) => b.addEventListener('click', () => { invFilter = b.dataset.invf; route(); }));
+    const re = $('#invRetry'); if (re) re.addEventListener('click', () => { invData = null; invAt = 0; route(); });
     // 写真を押すと大きく見る（2026-12-12 Daisuke「写真があるとすぐ分かって助かる」）
-    document.querySelectorAll('.inv-ph img[data-zoom]').forEach((im) => {
-      im.addEventListener('error', () => { im.replaceWith(Object.assign(document.createElement('span'), { textContent: '📦' })); });
-      im.addEventListener('click', () => {
-        const box = document.createElement('div'); box.className = 'inv-zoom'; box.setAttribute('role', 'dialog');
-        box.innerHTML = `<figure><img src="${esc(im.dataset.zoom)}" alt="" referrerpolicy="no-referrer"><figcaption>${esc(im.dataset.cap || '')}</figcaption></figure>`;
-        const close = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+    document.querySelectorAll('.inv-ph[data-zoom]').forEach((b) => {
+      const im = $('img', b);
+      im.addEventListener('error', () => { b.outerHTML = `<span class="inv-ph">${icon('box')}</span>`; });
+      b.addEventListener('click', () => {
+        const box = document.createElement('div'); box.className = 'inv-zoom'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', b.dataset.cap || '写真');
+        box.innerHTML = `<button type="button" aria-label="閉じる">${icon('x')}</button><figure><img src="${esc(b.dataset.zoom)}" alt="" referrerpolicy="no-referrer"><figcaption>${esc(b.dataset.cap || '')}</figcaption></figure>`;
+        const close = () => { box.remove(); document.removeEventListener('keydown', onKey); if (b.isConnected) b.focus({ preventScroll: true }); };
         const onKey = (e) => { if (e.key === 'Escape') close(); };
         box.addEventListener('click', close); document.addEventListener('keydown', onKey);
-        document.body.appendChild(box);
+        document.body.appendChild(box); $('button', box).focus();
       });
     });
     loadInventory();
   }
   async function loadInventory() {
-    if (invAt && Date.now() - invAt < 120000 && invData !== 'error') return; // 2分に1回まで
+    if (invAt && Date.now() - invAt < (invData === 'error' ? 15000 : 120000)) return; // 2分に1回まで。読めなかった時は15秒あける（失敗 → 描き直し → すぐ読み直し、が止まらなくなっていた）
     invAt = Date.now();
     const who = ME; let d;
     try { d = await Store.portalInventory(); } catch (e) { d = 'error'; }
     if (ME !== who || !ME) return;
-    invData = d || 'error';
+    invData = d || 'error'; if (invData === 'error') invAt = Date.now();
     if (curPage() === 'inventory' || curPage() === 'portal') route();
   }
 
   // ---------- 訪問・提携先の一覧 2026-12-17 Daisuke「最新の見やすいリストを生成できるように」 ----------
   // 元は SAMURAI SCOUT の記録（店マスター・営業ログ・ヒアリングメモ・Bot連携）。開くたびに最新を読む。
   // 「社外用の PDF」は見本（2026-12-16 の訪問・提携先一覧）と同じ形。メモ・反応・日にちは入れず、年月だけにする
-  let ptData = null, ptAt = 0, ptState = 'all', ptType = '', ptSort = 'state', ptQ = '', ptAdv = '';
+  let ptData = null, ptAt = 0, ptState = 'all', ptType = '', ptSort = 'state', ptQ = '', ptAdv = '', ptView = 'list';
   const PT_STATE = { partner: ['提携中', 'Partner'], onboarding: ['提携準備中', 'Onboarding'], visited: ['訪問済み', 'Visited'] };
   const PT_TYPE = [['中古車販売', 'Used cars', 'car'], ['整備・修理', 'Repair', 'fix'], ['パーツ', 'Parts', 'part'], ['タイヤ', 'Tires', 'tire'],
     ['板金・塗装', 'Body & paint', 'body'], ['飲食店', 'Restaurant', 'food'], ['レジデンス', 'Residence', 'home']];
@@ -1806,19 +1815,19 @@
     return rows.slice().sort(by[how] || by.state);
   }
   const ptDemos = (s) => s.demos || [];
+  // 1社の中身は「小さな見出し｜文」の行にそろえる（縦に目で追えるように）
+  const ptLine = (k, v, c = '') => `<div${c ? ` class="${c}"` : ''}><dt>${k}</dt><dd>${v}</dd></div>`;
   // 施工の中身。無料デモは1台ずつ、有料は件数のまとめ（元は現場アプリの作業記録）
   function ptJobsHtml(s) {
-    const demos = ptDemos(s).map((d) => `<li><span class="pt-demo">無料デモ</span> ${esc(fmtDate(d.date))}${d.car ? `・${esc(d.car)}` : ''}<br>${esc((d.what || []).join('／') || '内容の記録なし')}</li>`).join('');
     const p = s.paid;
-    const paid = p ? `<li><span class="pt-paid">有料</span> ${Number(p.count)}台（最後 ${esc(fmtDate(p.last))}）<br>${p.what.map((w) => `${esc(w.name)} ${Number(w.n)}台`).join('／')}</li>` : '';
-    return demos || paid ? `<ul class="pt-jobs">${demos}${paid}</ul>` : '';
+    return ptDemos(s).map((d) => ptLine('無料デモ', `${esc(fmtDate(d.date))}${d.car ? `・${esc(d.car)}` : ''}<br>${esc((d.what || []).join('／') || '内容の記録なし')}`)).join('') +
+      (p ? ptLine('有料', `${Number(p.count)}台（最後 ${esc(fmtDate(p.last))}）<br>${p.what.map((w) => `${esc(w.name)} ${Number(w.n)}台`).join('／')}`) : '');
   }
   // 提携店との Telegram グループの様子（会話を読んでまとめたもの。確かめた日も必ず出す）
   function ptGroupHtml(g) {
     if (!g) return '';
-    const line = (k, v) => v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '';
-    return `<div class="pt-group"><b>💬 グループの様子</b><dl>${line('今', g.now)}${line('次にやること', g.next)}${line('入金', g.pay)}</dl>
-      <small>${g.last ? `最後の会話 ${esc(fmtDate(g.last))}・` : ''}${g.checked ? `${esc(fmtDate(g.checked))} に確かめた内容` : ''}</small></div>`;
+    const line = (k, v) => (v ? ptLine(k, esc(v)) : '');
+    return `<div class="pt-group"><h3>グループの様子<small>${g.last ? `最後の会話 ${esc(fmtDate(g.last))}・` : ''}${g.checked ? `${esc(fmtDate(g.checked))} に確かめた内容` : ''}</small></h3><dl class="pt-lines">${line('今', g.now)}${line('次にやること', g.next)}${line('入金', g.pay)}</dl></div>`;
   }
   function ptFiltered() {
     const q = ptQ.trim().toLowerCase();
@@ -1827,21 +1836,26 @@
   }
   function ptRowsHtml() {
     const rows = ptFiltered();
-    if (!rows.length) return '<div class="card card-pad empty">あてはまる会社はありません。</div>';
-    return `<p class="pt-count">${rows.length}社</p><div class="card pt-list">${rows.map((s, i) => `
-      <div class="pt-row is-${s.state}" data-shop="${esc(s.id)}">
+    if (!rows.length) return ui.empty('search', 'あてはまる会社はありません。', '言葉を変えるか、しぼり込みを外してください。');
+    return `<div class="card pt-list">${rows.map((s, i) => {
+      const adv = s.advice && ptData.advice && ptData.advice[s.advice], jobs = ptJobsHtml(s);
+      const more = `${jobs}${s.next ? ptLine('やること', `${esc(s.next)}${s.due ? `（${esc(fmtDate(s.due))}）` : ''}`, 'is-strong') : ''}${s.memo ? ptLine('訪問のメモ', `<p class="pt-memo" data-memo title="押すと全部読めます">${esc(s.memo)}</p>`) : ''}`;
+      return `
+      <article class="pt-row is-${s.state}" data-shop="${esc(s.id)}">
         <span class="pt-no">${i + 1}</span>
-        <div class="pt-main"><b>${esc(s.name)}</b><span class="pt-tags">${ptTypeTag(s.types)}${s.reaction && s.state !== 'partner' ? `<span class="pt-react">反応：${esc(PT_REACT[s.reaction] || s.reaction)}</span>` : ''}</span>
-          ${s.advice && ptData.advice && ptData.advice[s.advice] ? `<p class="pt-adv">💡 ${esc(ptData.advice[s.advice])}</p>` : ''}
-          ${ptGroupHtml(s.group)}
-          ${ptJobsHtml(s)}
-          ${s.next ? `<p class="pt-next">➡️ ${esc(s.next)}${s.due ? `（${esc(fmtDate(s.due))}）` : ''}</p>` : ''}
-          ${s.memo ? `<p class="pt-memo" data-memo title="押すと全部読めます">${esc(s.memo)}</p>` : ''}</div>
+        <div class="pt-who"><b>${esc(s.name)}</b><span class="pt-tags">${ptTypeTag(s.types)}${s.reaction && s.state !== 'partner' ? `<span class="pt-react">反応：${esc(PT_REACT[s.reaction] || s.reaction)}</span>` : ''}</span></div>
         <div class="pt-side">${ptStateTag(s.state)}
-          <span class="pt-date">${s.lastVisit ? `${esc(fmtDate(s.lastVisit))}<small class="${s.follow ? 'is-long' : ''}">${s.days > 0 ? `${s.days}日前` : '今日'}</small>` : '訪問の記録なし'}</span>
-          ${s.lat !== null && s.lng !== null ? `<button type="button" class="pt-link" data-onmap="${esc(s.id)}">上の地図で見る</button><a href="https://www.google.com/maps?q=${Number(s.lat)},${Number(s.lng)}" target="_blank" rel="noopener noreferrer">Google マップ ↗</a>` : ''}</div>
-        <div class="pn" data-pn="${esc(s.id)}"><div class="pn-list">${pnListHtml(s)}</div><div class="pn-form">${pnFormHtml(s)}</div></div>
-      </div>`).join('')}</div>`;
+          <span class="pt-date">${s.lastVisit ? `${esc(fmtDate(s.lastVisit))}<small class="${s.follow ? 'is-long' : ''}">${s.days > 0 ? `${s.days}日前` : '今日'}</small>` : '訪問の記録なし'}</span></div>
+        <div class="pt-info">${adv ? `<dl class="pt-lines">${ptLine('次の一手', esc(adv), 'is-strong')}</dl>` : ''}${ptGroupHtml(s.group)}${more ? `<dl class="pt-lines">${more}</dl>` : ''}</div>
+        <div class="pn" data-pn="${esc(s.id)}"><div class="pn-list">${pnListHtml(s)}</div><div class="pn-form">${pnFormHtml(s)}</div>
+          ${s.lat !== null && s.lng !== null ? `<div class="pt-links"><button type="button" class="pt-link" data-onmap="${esc(s.id)}">${icon('pin')}地図で見る</button><a class="pt-link" href="https://www.google.com/maps?q=${Number(s.lat)},${Number(s.lng)}" target="_blank" rel="noopener noreferrer">Google マップ${icon('out')}</a></div>` : ''}</div>
+      </article>`;
+    }).join('')}</div>`;
+  }
+  // 何社出ているか。しぼり込み中は、何でしぼったかと、外すボタンを出す
+  function ptCountHtml() {
+    const on = [ptState !== 'all' ? PT_CHIP[ptState] : '', ptAdv ? PT_ADV[ptAdv] : '', ptType, ptQ.trim() ? `「${ptQ.trim()}」` : ''].filter(Boolean);
+    return `<b>${ptFiltered().length}社</b>${on.length ? `<span>${esc(on.join('・'))} でしぼり込み中</span><button type="button" class="pt-link" data-ptclear>${icon('x')}しぼり込みを外す</button>` : ''}`;
   }
   // 見込み客の全体の様子と、次の一手ごとの数。押すとその会社だけに絞る
   const PT_ADV = { setup: '提携の準備が途中', boss: '決める人の返事待ち', overflow: '自社に作業する人がいる', demo: '無料デモのあと', wait: '「連絡する」と言われたまま', nonote: '話の記録がない', other: '話の続きがある' };
@@ -1851,53 +1865,56 @@
     if (!leads.length) return '';
     const n = (f) => leads.filter(f).length;
     const rows = Object.keys(PT_ADV).map((k) => [k, n((s) => s.advice === k)]).filter((x) => x[1] && ptData.advice[x[0]]);
-    return `<section class="card pt-advice"><h2>見込み客の次の一手</h2>
+    return `<section class="pt-advice"><h2>見込み客の次の一手</h2>
       <p class="pt-fact">まだ提携していない会社を、次にやるとよいことで分けました。押すと、その会社だけが出ます。</p>
       <p class="pt-fact">見込み ${leads.length}社のうち、訪問が1回だけ <b>${n((s) => s.visits <= 1)}社</b>・話の記録がない <b>${n((s) => !s.memo)}社</b>・${Number(ptData.followDays) || 30}日以上あいている <b>${n((s) => s.follow)}社</b></p>
-      ${rows.map(([k, c]) => `<button class="pt-advrow ${ptAdv === k ? 'on' : ''}" data-adv="${k}" aria-pressed="${ptAdv === k}"><b>${c}社</b><span><strong>${PT_ADV[k]}</strong><small>💡 ${esc(ptData.advice[k])}</small></span></button>`).join('')}</section>`;
+      <div class="pt-advs">${rows.map(([k, c]) => `<button type="button" class="pt-advrow ${ptAdv === k ? 'on' : ''}" data-adv="${k}" aria-pressed="${ptAdv === k}"><b>${c}<small>社</small></b><span><strong>${PT_ADV[k]}</strong><small>${esc(ptData.advice[k])}</small></span></button>`).join('')}</div></section>`;
   }
-  // 使い方は、はじめは開いておく。閉じたら、次からは閉じたまま
-  function ptGuideOpen() { try { return localStorage.getItem('pt_guide_v1') !== 'closed'; } catch (e) { return true; } }
+  // 使い方は、はじめは閉じておく（2026-12-26。見出しの横の「この画面の見かた」で開く）。開いたままにした人は、次も開いておく
+  function ptGuideOpen() { try { return localStorage.getItem('pt_guide_v2') === 'open'; } catch (e) { return false; } }
+  const PT_CHIP = { all: 'すべて', partner: '提携中', onboarding: '提携準備中', visited: '訪問済み', follow: 'もう一度訪問', demo: '無料デモ済み' };
+  // 並び: 数字 → 次の一手（みんなのメモ） → 検索 → 一覧か地図 → この画面の見かた
   function viewPartners() {
-    const top = (act) => `<div class="page-head"><div><h1 class="page-title">訪問・提携先</h1>
-      <p class="page-sub">営業で訪問した会社と、提携した会社の一覧です。スタッフが営業アプリ（SAMURAI SCOUT）に記録すると、自動でここに出ます。</p></div>${act || ''}</div>`;
+    const top = (act) => ui.pageHead('訪問・提携先', '営業で訪問した会社と、提携した会社の一覧です。スタッフが営業アプリ（SAMURAI SCOUT）に記録すると、自動でここに出ます。', act);
     if (ptData === null) return top() + '<div class="skeleton-list"><i></i><i></i><i></i><i></i></div>';
-    if (ptData === 'error') return top() + '<div class="card card-pad empty">一覧を読めませんでした。通信を確かめて、もう一度開いてください。</div>';
+    if (ptData === 'error') return top() + ui.empty('alert', '一覧を読めませんでした。', '通信を確かめて、もう一度開いてください。');
     const n = (f) => ptData.shops.filter(f).length;
-    const chip = (k, label, c) => `<button class="pt-chip is-${k} ${ptState === k ? 'on' : ''}" data-pts="${k}" aria-pressed="${ptState === k}"><span>${label}</span><b>${c}</b></button>`;
+    const chip = (k, c) => `<button type="button" class="pt-chip is-${k} ${ptState === k ? 'on' : ''}" data-pts="${k}" aria-pressed="${ptState === k}"><span>${PT_CHIP[k]}</span><b>${c}<small>社</small></b></button>`;
     const held = ptData.shops.filter((s) => s.extHold);
-    return top('<div class="ph-actions"><button class="btn btn-gold" id="ptPrint">社外用の PDF・印刷</button></div>') + `
-      <details class="card pt-guide" id="ptGuide" ${ptGuideOpen() ? 'open' : ''}><summary>はじめての方へ（この画面の見かた）</summary>
-        <h3>会社の状態</h3>
+    const view = (k, ic, label) => `<button type="button" class="${ptView === k ? 'on' : ''}" data-ptview="${k}" aria-pressed="${ptView === k}">${icon(ic)}${label}</button>`;
+    return top(`<button type="button" class="btn" id="ptHow">${icon('info')}この画面の見かた</button><button type="button" class="btn" id="ptPrint">${icon('print')}社外用の PDF・印刷</button>`) + `
+      <div class="card pt-chips">${chip('all', ptData.shops.length)}${chip('partner', n((s) => s.state === 'partner'))}${chip('onboarding', n((s) => s.state === 'onboarding'))}${chip('visited', n((s) => s.state === 'visited'))}${chip('follow', n((s) => s.follow))}${chip('demo', n((s) => ptDemos(s).length > 0))}</div>
+      <div class="card pt-now">${ptAdviceHtml()}<div id="pnAll">${pnAllHtml()}</div></div>
+      <div class="pt-tools" id="ptTools">
+        <label class="pt-q">${icon('search')}<input id="ptQ" type="search" placeholder="会社名・メモでさがす" aria-label="会社名・メモでさがす" value="${esc(ptQ)}"></label>
+        <select id="ptType" aria-label="業種"><option value="">業種：すべて</option>${PT_TYPE.filter((t) => ptData.shops.some((s) => s.types.includes(t[0]))).map((t) => `<option ${ptType === t[0] ? 'selected' : ''}>${esc(t[0])}</option>`).join('')}</select>
+        <select id="ptSort" aria-label="並べ替え">${[['state', '状態の順'], ['recent', '最近訪問した順'], ['oldest', '長く訪問していない順'], ['name', '名前の順']].map(([k, l]) => `<option value="${k}" ${ptSort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <div class="seg" role="group" aria-label="一覧と地図の切り替え">${view('list', 'list', '一覧')}${view('map', 'map', '地図')}</div>
+      </div>
+      <p class="pt-count" id="ptCount" role="status">${ptCountHtml()}</p>
+      <div id="ptMapBox" ${ptView === 'map' ? '' : 'hidden'}></div>
+      <div id="ptRows" ${ptView === 'map' ? 'hidden' : ''}>${ptRowsHtml()}</div>
+      <p class="pt-note">${esc(String(ptData.at || ''))}（プノンペン）時点。「もう一度訪問」は、提携中・断りをのぞいて、最後の訪問から${Number(ptData.followDays) || 30}日以上たった会社です。</p>
+      ${held.length ? `<p class="pt-note">社外用の PDF には、${esc(held.map((s) => s.name).join('・'))} を入れません（名前を出す前に、先方の承認が要るため）。</p>` : ''}
+      <details class="pt-guide" id="ptGuide" ${ptGuideOpen() ? 'open' : ''}><summary>はじめての方へ（この画面の見かた）${icon('d')}</summary><div class="pt-gbody">
+        <section><h3>会社の状態</h3>
         <dl>
           <div><dt>${ptStateTag('partner')}</dt><dd>提携が始まっている会社。お店との連絡用の Telegram グループがつながっていて、いつでも依頼を受けられます。</dd></div>
           <div><dt>${ptStateTag('onboarding')}</dt><dd>提携の話は進んでいる会社。連絡用のグループの登録がまだなので、終わると「提携中」に変わります。</dd></div>
           <div><dt>${ptStateTag('visited')}</dt><dd>訪問してサービスを紹介した会社。提携はまだ決まっていません。</dd></div>
           <div><dt><span class="pt-state is-follow">もう一度訪問</span></dt><dd>提携中と「断り」をのぞいて、最後の訪問から${Number(ptData.followDays) || 30}日以上たった会社。毎週月曜の朝、この中から最大8社を Telegram の管理グループにお知らせします。</dd></div>
-        </dl>
-        <h3>お客さんの反応（訪問したスタッフが選びます）</h3>
-        <p>A デモ決定＝試しに1台作業する約束ができた ／ B 興味あり ／ C 保留＝返事待ち ／ D 断り</p>
-        <h3>施工の記録</h3>
-        <p><span class="pt-demo">無料デモ</span> お試しで無料で作業した車。日にち・車・やったこと（洗車・ガラスなど）が出ます。<br><span class="pt-paid">有料</span> お金をいただいた作業。台数と中身のまとめです。<br>現場アプリでお店を選んで記録した作業が、自動で出ます。お店を選んでいない作業は出ません。</p>
-        <h3>グループの様子</h3>
-        <p>提携中の会社との Telegram グループの会話を読んで、今の状況・次にやること・入金をまとめたものです。「○日に確かめた内容」より後の会話は、まだ入っていません。</p>
-        <h3>みんなのメモと地図</h3>
-        <ul><li>会社ごとの「メモを書く」で、話したことを残せます。種類は「メモ」「決まったこと」「やること」の3つ</li><li>書いたメモは、この画面を開いているほかの人にも、10秒ほどで自動で出ます。見えるのは管理者と経営だけです</li><li>地図のピンの番号は、一覧の番号と同じです。「3番の会社」と言えば、みんなが同じ会社を見られます</li></ul>
-        <h3>できること</h3>
-        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>「社外用の PDF・印刷」には、メモ・反応・グループの様子・施工の記録・地図は入りません</li></ul>
-      </details>
-      <div class="pt-chips">${chip('all', 'すべて', ptData.shops.length)}${chip('partner', '提携中', n((s) => s.state === 'partner'))}${chip('onboarding', '提携準備中', n((s) => s.state === 'onboarding'))}${chip('visited', '訪問済み', n((s) => s.state === 'visited'))}${chip('follow', 'もう一度訪問', n((s) => s.follow))}${chip('demo', '無料デモ済み', n((s) => ptDemos(s).length > 0))}</div>
-      ${ptAdviceHtml()}
-      <div class="pt-tools">
-        <input id="ptQ" type="search" placeholder="会社名・メモでさがす" aria-label="会社名・メモでさがす" value="${esc(ptQ)}">
-        <select id="ptType" aria-label="業種"><option value="">業種：すべて</option>${PT_TYPE.filter((t) => ptData.shops.some((s) => s.types.includes(t[0]))).map((t) => `<option ${ptType === t[0] ? 'selected' : ''}>${esc(t[0])}</option>`).join('')}</select>
-        <select id="ptSort" aria-label="並べ替え">${[['state', '状態の順'], ['recent', '最近訪問した順'], ['oldest', '長く訪問していない順'], ['name', '名前の順']].map(([k, l]) => `<option value="${k}" ${ptSort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      </div>
-      <div id="ptMapBox"></div>
-      <div id="pnAll">${pnAllHtml()}</div>
-      <div id="ptRows">${ptRowsHtml()}</div>
-      <p class="inv-note">${esc(String(ptData.at || ''))}（プノンペン）時点。「もう一度訪問」は、提携中・断りをのぞいて、最後の訪問から${Number(ptData.followDays) || 30}日以上たった会社です。</p>
-      ${held.length ? `<p class="inv-note">社外用の PDF には、${esc(held.map((s) => s.name).join('・'))} を入れません（名前を出す前に、先方の承認が要るため）。</p>` : ''}`;
+        </dl></section>
+        <section><h3>お客さんの反応（訪問したスタッフが選びます）</h3>
+        <p>A デモ決定＝試しに1台作業する約束ができた ／ B 興味あり ／ C 保留＝返事待ち ／ D 断り</p></section>
+        <section><h3>施工の記録</h3>
+        <p><span class="pt-demo">無料デモ</span> お試しで無料で作業した車。日にち・車・やったこと（洗車・ガラスなど）が出ます。<br><span class="pt-paid">有料</span> お金をいただいた作業。台数と中身のまとめです。<br>現場アプリでお店を選んで記録した作業が、自動で出ます。お店を選んでいない作業は出ません。</p></section>
+        <section><h3>グループの様子</h3>
+        <p>提携中の会社との Telegram グループの会話を読んで、今の状況・次にやること・入金をまとめたものです。「○日に確かめた内容」より後の会話は、まだ入っていません。</p></section>
+        <section><h3>みんなのメモと地図</h3>
+        <ul><li>会社ごとの「メモを書く」で、話したことを残せます。種類は「メモ」「決まったこと」「やること」の3つ</li><li>書いたメモは、この画面を開いているほかの人にも、10秒ほどで自動で出ます。見えるのは管理者と経営だけです</li><li>地図のピンの番号は、一覧の番号と同じです。「3番の会社」と言えば、みんなが同じ会社を見られます</li></ul></section>
+        <section><h3>できること</h3>
+        <ul><li>上の数字を押すと、その状態の会社だけが出ます</li><li>「見込み客の次の一手」を押すと、同じ手を打つとよい会社だけが出ます</li><li>灰色の小さい文は訪問のメモ。押すと全部読めます</li><li>検索の右の「一覧」「地図」で、見せ方を切り替えられます</li><li>「社外用の PDF・印刷」には、メモ・反応・グループの様子・施工の記録・地図は入りません</li></ul></section>
+      </div></details>`;
   }
   // 社外用の紙（A4 横）。画面には出さず、印刷のときだけ出す
   function ptPrintHtml() {
@@ -1926,19 +1943,36 @@
     window.print();
   }
   function ptPaperClear() { document.body.classList.remove('pt-printing'); const p = $('#ptPaper'); if (p) p.remove(); }
+  // 一覧と地図の切り替え。地図の部品は、はじめて地図を選んだ時に読む
+  function ptSetView(v) {
+    ptView = v;
+    $('#ptMapBox').hidden = v !== 'map'; $('#ptRows').hidden = v === 'map';
+    document.querySelectorAll('[data-ptview]').forEach((b) => { const on = b.dataset.ptview === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    return v === 'map' ? ptMapMount() : Promise.resolve();
+  }
+  const ptSmooth = () => (matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth');
+  // しぼり込みを変えて描き直す。結果が画面の下に隠れている時は、検索の行まで送る
+  function ptPick(sel) {
+    const y = window.scrollY; route(); window.scrollTo(0, y);
+    const b = $(sel); if (b) b.focus({ preventScroll: true });
+    const t = $('#ptTools'); if ((ptAdv || ptState !== 'all') && t.getBoundingClientRect().top > window.innerHeight * 0.55) t.scrollIntoView({ block: 'start', behavior: ptSmooth() });
+  }
   function bindPartners() {
-    const redraw = () => { $('#ptRows').innerHTML = ptRowsHtml(); ptMapDraw(); };
-    document.querySelectorAll('[data-pts]').forEach((b) => b.addEventListener('click', () => { ptState = b.dataset.pts; ptAdv = ''; if (ptState === 'follow') ptSort = 'oldest'; route(); }));
-    document.querySelectorAll('[data-adv]').forEach((b) => b.addEventListener('click', () => { ptAdv = ptAdv === b.dataset.adv ? '' : b.dataset.adv; if (ptAdv) { ptState = 'all'; ptSort = 'oldest'; } const y = window.scrollY; route(); window.scrollTo(0, y); }));
+    const redraw = () => { $('#ptCount').innerHTML = ptCountHtml(); $('#ptRows').innerHTML = ptRowsHtml(); ptMapDraw(); };
+    document.querySelectorAll('[data-pts]').forEach((b) => b.addEventListener('click', () => { ptState = b.dataset.pts; ptAdv = ''; if (ptState === 'follow') ptSort = 'oldest'; ptPick(`[data-pts="${ptState}"]`); }));
+    document.querySelectorAll('[data-adv]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.adv; ptAdv = ptAdv === k ? '' : k; if (ptAdv) { ptState = 'all'; ptSort = 'oldest'; } ptPick(`[data-adv="${k}"]`); }));
+    document.querySelectorAll('[data-ptview]').forEach((b) => b.addEventListener('click', () => ptSetView(b.dataset.ptview)));
     const on = (sel, ev, fn) => { const el = $(sel); if (el) el.addEventListener(ev, fn); };
     on('#ptQ', 'input', (e) => { ptQ = e.target.value; redraw(); });
     on('#ptType', 'change', (e) => { ptType = e.target.value; redraw(); });
     on('#ptSort', 'change', (e) => { ptSort = e.target.value; redraw(); });
     on('#ptPrint', 'click', ptPrint);
-    on('#ptGuide', 'toggle', (e) => { try { localStorage.setItem('pt_guide_v1', e.target.open ? 'open' : 'closed'); } catch (x) { /* 覚えられなくても使える */ } });
+    on('#ptCount', 'click', (e) => { if (e.target.closest('[data-ptclear]')) { ptState = 'all'; ptAdv = ''; ptType = ''; ptQ = ''; ptPick('[data-pts="all"]'); } });
+    on('#ptHow', 'click', () => { const g = $('#ptGuide'); g.open = true; g.scrollIntoView({ block: 'start', behavior: ptSmooth() }); g.querySelector('summary').focus({ preventScroll: true }); });
+    on('#ptGuide', 'toggle', (e) => { try { localStorage.setItem('pt_guide_v2', e.target.open ? 'open' : 'closed'); } catch (x) { /* 覚えられなくても使える */ } });
     on('#ptRows', 'click', (e) => { const m = e.target.closest('[data-memo]'); if (m) m.classList.toggle('open'); });
     bindPartnerNotes();
-    ptMapMount();
+    if (ptView === 'map') ptMapMount();
     loadPartners();
   }
   async function loadPartners() {
@@ -1956,7 +1990,7 @@
 
   // ---------- 訪問・提携先の「みんなのメモ」 2026-12-17 Daisuke「画面を見ながら話すので、この会社はこうだ、とメモを取れるように」 ----------
   // 置き場所は Supabase の partner_notes（管理者・経営だけ）。開いている間は10秒ごとに、変わった分だけ読む
-  const PN_KIND = { note: ['📝', 'メモ'], decided: ['✅', '決まったこと'], todo: ['📌', 'やること'] };
+  const PN_KIND = { note: ['📝', 'メモ', 'memo'], decided: ['✅', '決まったこと', 'checkc'], todo: ['📌', 'やること', 'flag'] }; // 絵文字は「今日のメモをコピー」の文だけに使う。画面は線のアイコン
   let pnRows = new Map(), pnState = '', pnSince = '', pnBusy = false, pnAgain = false, pnTimer = 0, pnAllOpen = false;
   const pnDraft = {}; // 会社ごとの書きかけ { open, kind, text }。描き直しても消さない
   const pnLive = () => [...pnRows.values()].filter((n) => !n.hidden);
@@ -1972,34 +2006,34 @@
     const k = PN_KIND[n.kind] || PN_KIND.note;
     return `<li class="pn-item is-${n.kind} ${n.done ? 'is-done' : ''}">
       ${shop ? `<button type="button" class="pt-link pn-go" data-pngo="${esc(shop.id)}">${esc(shop.name)}</button>` : ''}
-      <span class="pn-kind">${k[0]} ${k[1]}</span><p>${esc(n.body)}</p>
-      <small>${esc(n.display_name)}・${esc(fmtTZ(n.created_at, 'Asia/Tokyo'))}${n.done ? `・済み（${esc(n.done_by)}）` : ''}
+      <span class="pn-kind">${icon(k[2])}${k[1]}</span><p>${esc(n.body)}</p>
+      <small><span>${esc(n.display_name)}・${esc(fmtTZ(n.created_at, 'Asia/Tokyo'))}${n.done ? `・済み（${esc(n.done_by)}）` : ''}</span>
         ${n.kind === 'todo' ? `<button type="button" class="pt-link" data-pndone="${n.id}">${n.done ? 'まだに戻す' : '済みにする'}</button>` : ''}
         ${n.mine || (ME && ME.role === 'admin') ? `<button type="button" class="pt-link" data-pnhide="${n.id}">取り消す</button>` : ''}</small></li>`;
   }
   function pnListHtml(s) { const list = pnFor(s); return list.length ? `<ul class="pn-items">${list.map((n) => pnItemHtml(n)).join('')}</ul>` : ''; }
   function pnFormHtml(s) {
     const d = pnDraft[s.id] || {};
-    if (!d.open) return '<button type="button" class="pn-open" data-pnopen>＋ メモを書く</button>';
+    if (!d.open) return `<button type="button" class="pt-link pn-open" data-pnopen>${icon('pencil')}メモを書く</button>`;
     const kind = d.kind || 'note';
-    return `<div class="pn-kinds" role="group" aria-label="メモの種類">${Object.keys(PN_KIND).map((k) => `<button type="button" data-pnkind="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${PN_KIND[k][0]} ${PN_KIND[k][1]}</button>`).join('')}</div>
+    return `<div class="seg pn-kinds" role="group" aria-label="メモの種類">${Object.keys(PN_KIND).map((k) => `<button type="button" data-pnkind="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${icon(PN_KIND[k][2])}${PN_KIND[k][1]}</button>`).join('')}</div>
       <textarea rows="2" maxlength="1000" aria-label="${esc(s.name)}のメモ" placeholder="例：社長は午前中なら会える">${esc(d.text || '')}</textarea>
       <div class="pn-act"><button type="button" class="btn btn-gold" data-pnsend>残す</button><button type="button" class="pt-link" data-pnclose>閉じる</button></div>`;
   }
   // 全部の会社のメモをまとめて見る所。終わっていない「やること」を先に、あとは新しい順
   function pnAllHtml() {
-    if (pnState === 'error') return '<div class="card pn-all"><p class="pt-fact">みんなのメモを読めませんでした。通信を確かめてください。自動でもう一度読みます。</p></div>';
+    if (pnState === 'error') return '<div class="pn-all"><p class="pt-fact">みんなのメモを読めませんでした。通信を確かめてください。自動でもう一度読みます。</p></div>';
     const all = pnLive().filter(pnShop), today = pnYmd(new Date().toISOString());
     const open = all.filter((n) => n.kind === 'todo' && !n.done), td = all.filter((n) => pnYmd(n.created_at) === today);
     const rest = all.filter((n) => !open.includes(n)).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50);
-    return `<details class="card pn-all" ${pnAllOpen ? 'open' : ''}><summary>みんなのメモ（今日 ${td.length}件・終わっていないやること ${open.length}件）</summary>
-      ${all.length ? `${td.length ? '<button type="button" class="btn" data-pncopy>今日のメモをコピー</button>' : ''}<ul class="pn-items">${open.concat(rest).map((n) => pnItemHtml(n, pnShop(n))).join('')}</ul>`
+    return `<details class="pn-all" ${pnAllOpen ? 'open' : ''}><summary>${icon('chat')}<b>みんなのメモ</b><span>今日 ${td.length}件・終わっていないやること ${open.length ? `<b>${open.length}件</b>` : '0件'}</span>${icon('d')}</summary>
+      ${all.length ? `${td.length ? `<button type="button" class="btn" data-pncopy>${icon('doc')}今日のメモをコピー</button>` : ''}<ul class="pn-items">${open.concat(rest).map((n) => pnItemHtml(n, pnShop(n))).join('')}</ul>`
         : '<p class="pt-fact">まだメモはありません。会社の「メモを書く」から書くと、ここにまとまります。</p>'}</details>`;
   }
   function pnCopyText() {
     const today = pnYmd(new Date().toISOString()), by = new Map();
     pnLive().filter((n) => pnShop(n) && pnYmd(n.created_at) === today).sort((a, b) => a.created_at.localeCompare(b.created_at))
-      .forEach((n) => { const name = pnShop(n).name; by.set(name, (by.get(name) || []).concat(`${(PN_KIND[n.kind] || PN_KIND.note).join(' ')}：${n.body}${n.done ? '（済み）' : ''}`)); });
+      .forEach((n) => { const name = pnShop(n).name; by.set(name, (by.get(name) || []).concat(`${(PN_KIND[n.kind] || PN_KIND.note).slice(0, 2).join(' ')}：${n.body}${n.done ? '（済み）' : ''}`)); });
     return `訪問・提携先のメモ（${today}）\n` + [...by].map(([name, l]) => `\n■ ${name}\n${l.join('\n')}`).join('\n');
   }
   // 書きかけの欄には触らず、メモの表示だけ入れ替える
@@ -2026,6 +2060,7 @@
     if (changed || before !== pnState) pnPaint();
   }
   function pnGo(id, write) { // その会社の行へ。しぼり込みで隠れていたら外す
+    if (ptView !== 'list') ptSetView('list');
     const find = () => [...document.querySelectorAll('[data-shop]')].find((e) => e.dataset.shop === id);
     if (write) pnDraft[id] = { ...(pnDraft[id] || {}), open: true };
     if (!find()) { ptState = 'all'; ptAdv = ''; ptType = ''; ptQ = ''; route(); }
@@ -2082,7 +2117,7 @@
   }
 
   // ---------- 訪問・提携先の地図 2026-12-17 Daisuke「地図一覧の図も載せてほしい」 ----------
-  // 部品は SAMURAI SCOUT と同じ（Leaflet＋OpenStreetMap）。この画面を開いた時だけ読む。ピンの番号＝一覧の番号
+  // 部品は SAMURAI SCOUT と同じ（Leaflet＋OpenStreetMap）。地図を選んだ時だけ読む。ピンの番号＝一覧の番号
   let ptMapEl = null, ptMap = null, ptPins = null, ptMapKey = '', ptLeaflet = null;
   function ptLoadLeaflet() {
     if (window.L) return Promise.resolve();
@@ -2098,7 +2133,7 @@
     const box = $('#ptMapBox'); if (!box) return;
     if (!ptMapEl) {
       ptMapEl = document.createElement('section'); ptMapEl.className = 'card pt-map';
-      ptMapEl.innerHTML = '<h2>会社の地図</h2><p class="pt-fact" id="ptMapNote">地図を読み込み中…</p><div id="ptMapCanvas"></div>';
+      ptMapEl.innerHTML = `<header><h2>会社の地図</h2><p class="pt-fact" id="ptMapNote">地図を読み込み中…</p><ul>${Object.keys(PT_STATE).map((k) => `<li><i class="is-${k}"></i>${PT_STATE[k][0]}</li>`).join('')}</ul></header><div id="ptMapCanvas"></div>`;
     }
     box.appendChild(ptMapEl); // 画面を描き直しても、同じ地図を使い回す（見ていた場所が戻らないように）
     const who = ME;
@@ -2112,7 +2147,7 @@
     ptMap.invalidateSize(); ptMapDraw();
   }
   function ptMapDraw() {
-    if (!ptMap || !ptData || ptData === 'error') return;
+    if (!ptMap || !ptData || ptData === 'error' || ptView !== 'map') return; // 隠れている間は描かない（大きさが 0 で、位置がずれるため）
     const rows = ptFiltered(), on = rows.map((s, i) => ({ s, no: i + 1 })).filter((x) => x.s.lat !== null && x.s.lng !== null);
     const key = on.map((x) => x.no + x.s.id + x.s.state).join('|');
     if (key === ptMapKey) return;
@@ -2129,10 +2164,12 @@
       });
       ptPins.addLayer(m);
     });
-    $('#ptMapNote').textContent = `${on.length}社。ピンの番号は下の一覧と同じです。${rows.length > on.length ? `位置の記録がない${rows.length - on.length}社は出ません。` : ''}`;
+    $('#ptMapNote').textContent = `${on.length}社。ピンの番号は一覧と同じです。${rows.length > on.length ? `位置の記録がない${rows.length - on.length}社は出ません。` : ''}`;
     if (on.length) ptMap.fitBounds(on.map((x) => [x.s.lat, x.s.lng]), { padding: [24, 24], maxZoom: 15 });
   }
-  function ptMapShow(id) {
+  async function ptMapShow(id) { // 地図に切り替えてから、その会社のピンを開く
+    await ptSetView('map');
+    if (curPage() !== 'partners' || ptView !== 'map') return;
     if (!ptMap) { toast('地図を読み込めていません'); return; }
     ptPins.eachLayer((m) => { if (m.ptId === id) { ptMapEl.scrollIntoView({ block: 'start' }); ptMap.setView(m.getLatLng(), 16, { animate: false }); m.openPopup(); } });
   }
@@ -2142,24 +2179,29 @@
     clearInterval(pnTimer); pnTimer = 0;
     if (ptMap) ptMap.remove();
     if (ptMapEl) ptMapEl.remove();
-    ptMap = null; ptMapEl = null; ptPins = null; ptMapKey = '';
+    ptMap = null; ptMapEl = null; ptPins = null; ptMapKey = ''; ptView = 'list';
   }
 
   let accessRows = null; // 管理者の「使った記録」画面で読んだもの
   const fmtTZ = (iso, tz) => new Intl.DateTimeFormat('ja-JP', { timeZone: tz, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
   function viewAccess() {
-    if (!CLOUD) return `<div class="page-head"><div><h1 class="page-title">使った記録</h1></div></div><p class="empty">デモでは記録しません。</p>`;
-    if (accessRows === null) return `<div class="page-head"><div><h1 class="page-title">使った記録</h1></div></div><p class="empty">読み込み中…</p>`;
-    if (accessRows === 'error') return `<div class="page-head"><div><h1 class="page-title">使った記録</h1></div></div><p class="empty">記録を読めませんでした。通信を確かめて、もう一度このページを開いてください（表の用意がまだの可能性もあります）。</p>`;
+    const head = ui.pageHead('使った記録', 'ログインした時と、名鑑を開いた時（30分以上閉じていて、開き直した時も）の記録です。新しい順に300件まで。ここから直すことも、消すこともできません。');
+    if (!CLOUD) return head + ui.empty('history', '見本では記録しません', '本番では、だれが・いつ・どの端末で開いたかが、ここに並びます。');
+    if (accessRows === null) return head + '<div class="skeleton-list"><i></i><i></i><i></i><i></i></div>';
+    if (accessRows === 'error') return head + ui.empty('history', '記録を読めませんでした', '通信を確かめて、もう一度このページを開いてください。続く時は、記録の準備がまだ終わっていないのかもしれません。');
+    if (!accessRows.length) return head + ui.empty('history', 'まだ記録はありません');
     const names = new Map(staff.map((p) => [p.id, p.nickname || p.nameEn || p.id]));
     const who = (r) => esc(names.get(r.staff_id) || r.login_id || '（不明）');
-    const ev = (e) => e === 'login' ? '<span class="badge badge-ok">ログイン</span>' : '<span class="badge">開いた</span>';
-    return `
-      <div class="page-head"><div><h1 class="page-title">使った記録</h1>
-        <p class="page-sub">ログインしたときと、名鑑を開いたとき（30分以上閉じていて開き直したときも）の記録です。新しい順に最大300件。記録は画面から直すことも消すこともできません。</p></div></div>
-      ${accessRows.length ? `<div class="card table-wrap"><table class="tbl"><thead><tr><th>日本時間</th><th>プノンペン</th><th>だれ</th><th>何を</th><th>端末</th></tr></thead><tbody>
-        ${accessRows.map((r) => `<tr><td class="num">${esc(fmtTZ(r.created_at, 'Asia/Tokyo'))}</td><td class="num">${esc(fmtTZ(r.created_at, 'Asia/Phnom_Penh'))}</td><td>${who(r)}</td><td>${ev(r.event)}</td><td>${esc(r.device)}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="empty">まだ記録はありません。</p>'}`;
+    const ev = (e) => (e === 'login' ? `${icon('key')}ログイン` : `${icon('eye')}開いた`);
+    const part = (iso, tz) => { const o = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return { d: `${o.year}-${o.month}-${o.day}`, t: `${+o.hour}:${o.minute}` }; };
+    // 日付は日本時間でまとめて1回だけ出す。プノンペンが前の日になる時だけ、日付を添える
+    let day = '';
+    return `${head}
+      <div class="card of-log">
+        <p class="of-log-th" aria-hidden="true"><span>日本</span><span>プノンペン</span><span>だれ</span><span>何を</span><span>端末</span></p>
+        ${accessRows.map((r) => { const j = part(r.created_at, 'Asia/Tokyo'), k = part(r.created_at, 'Asia/Phnom_Penh'); const h = j.d === day ? '' : `<h2>${dayText(j.d)}<span>日本時間</span></h2>`; day = j.d;
+          return `${h}<p class="of-log-row"><b>${j.t}</b><strong>${who(r)}</strong><span class="of-ev">${ev(r.event)}</span><span class="of-sub"><span class="of-pp"><span>プノンペン </span>${k.d === j.d ? '' : plainDay(k.d) + ' '}${k.t}</span> <span class="of-dev">${esc(r.device)}</span></span></p>`; }).join('')}
+      </div>`;
   }
   async function bindAccess() {
     if (!CLOUD || accessRows !== null) return;
@@ -2203,14 +2245,15 @@
       if (seq !== inboxSeq) return;   // 読んでいる間に承認や反映をした → 古い結果なので使わない
       leaves = got[0]; reports = got[1]; inboxAt = Date.now(); const wasErr = inboxErr; inboxErr = false; document.querySelectorAll('[data-inboxerr]').forEach((el) => el.remove());
       const typing = [...document.querySelectorAll('[data-note]')].some((el) => el.value.trim());   // メモを書いている途中なら、画面は描き直さない
-      if (sig() !== before || wasErr) { updateBadge(); const pg = curHash().split('/')[0]; if ((pg === 'leaves' || pg === 'reports') && !typing) route(); }
-    } catch (e) { if (!inboxErr) { inboxErr = true; const pg = curHash().split('/')[0]; if (pg === 'leaves' || pg === 'reports') { const box = $('#view .page-head'); if (box) box.insertAdjacentHTML('afterend', inboxErrBox()); } } } finally { inboxBusy = false; }
+      if (sig() !== before || wasErr) { updateBadge(); const pg = curHash().split('/')[0]; if ((pg === 'leaves' || pg === 'reports' || pg === 'portal') && !typing) route(); }
+    } catch (e) { if (!inboxErr) { inboxErr = true; const pg = curHash().split('/')[0]; if (pg === 'leaves' || pg === 'reports') { const box = $('#view .page-head'); if (box) box.insertAdjacentHTML('afterend', inboxErrBox()); } else if (pg === 'portal') { updateBadge(); route(); } } } finally { inboxBusy = false; }
   }
   function route() {
     const h = curHash();
-    const [page, id] = h.split('/');
+    const [page, id, sub] = h.split('/');
     if (page === 'leaves' || page === 'reports' || page === 'portal') refreshInbox();
     if (page !== 'edit') draft = null;
+    document.body.dataset.page = page; // 画面ごとの見た目（CSS）に使う
     setDrawer(false);
     if (page !== 'partners') ptPaperClear();
     const view = $('#view');
@@ -2219,16 +2262,23 @@
     const tabKey = ['staff', 'home', 'birthdays', 'devices'].includes(navKey) ? 'staff' : ['leaves', 'reports'].includes(navKey) ? 'leaves' : navKey;
     document.querySelectorAll('#tabbar [data-tab]').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabKey));
     $('#topbarTitle').textContent = PAGE_TITLE[page] || '';
-    if (page === 'staff' && id) { view.innerHTML = viewProfile(id); bindProfile(id); }
+    if (staffErr && ['staff', 'home', 'birthdays', 'devices', 'edit', 'interview'].includes(page)) {
+      view.innerHTML = ui.pageHead(PAGE_TITLE[page]) + ui.empty('alert', 'スタッフを読めませんでした', '通信を確かめて、もう一度読んでください。', `<button type="button" class="btn" id="staffRetry">${icon('refresh')}もう一度読む</button>`);
+      $('#staffRetry').addEventListener('click', () => window.location.reload());
+    }
+    else if (page === 'staff' && id) { view.innerHTML = viewProfile(id); bindProfile(id); }
     else if (page === 'staff') { view.innerHTML = viewStaff(); bindStaff(); }
-    else if (page === 'edit') { view.innerHTML = viewEdit(id || 'new'); bindEdit(id || 'new'); }
+    else if (page === 'edit') {
+      if (route._last !== h) editTab = sub || (route._last === 'staff/' + id && PROFILE_TO_EDIT[profileTab]) || 'basic'; // #/edit/s1/record でも開ける。カルテから来た時は、見ていたタブに合う組
+      view.innerHTML = viewEdit(id || 'new'); bindEdit(id || 'new');
+    }
     else if (page === 'interview' && id) { view.innerHTML = viewInterview(id); bindInterview(id); }
     else if (page === 'birthdays') { view.innerHTML = viewBirthdays(); }
     else if (page === 'devices') { view.innerHTML = viewDevices(); }
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }
-    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadGame(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); if (invData === null) loadInventory(); }
+    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); HomeView.bind(view, homeCtx()); bindPortal(); loadPortalToday(); loadGame(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); if (invData === null) loadInventory(); }
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else if (page === 'feedback') { FeedbackBox.render(view, () => curPage() === 'feedback'); } // 要望ボックス（管理者だけ・2026-12-09）
     else if (page === 'inventory') { view.innerHTML = viewInventory(); bindInventory(); }
@@ -2239,6 +2289,11 @@
   }
   let lastProfile = null;
   window.addEventListener('hashchange', () => {
+    if (dirty) { // 編集の書きかけがある
+      if (location.hash === editHash) return; // 「キャンセル」で元の画面に戻した時。描き直さないので、入力は残る
+      setDrawer(false);
+      if (!canLeave()) { location.hash = editHash; return; }
+    }
     const m = /^#\/staff\/(.+)$/.exec(location.hash);
     if (m && m[1] !== lastProfile) { profileTab = 'basic'; lastProfile = m[1]; }
     route();
@@ -2249,10 +2304,10 @@
   async function enter(me, event) {
     ME = me;
     if (event) logAccess(event); // 'login'＝ID とパスワードで入った／'open'＝ログインしたまま開いた
-    $('#login').hidden = true;
+    $('#login').hidden = true; $('#boot').hidden = false;
     if (me.role === 'staff') {
       FeedbackChat.unmount(); // 現場スタッフの画面には侍を出さない
-      $('#app').hidden = true; $('#staffApp').hidden = false;
+      $('#boot').hidden = true; $('#app').hidden = true; $('#staffApp').hidden = false;
       await StaffScreen.render(me, $('#staffApp'), signOut);
       return;
     }
@@ -2263,21 +2318,29 @@
     portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; SnsBoard.reset(); ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear();
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
-    $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
-    FeedbackChat.mount(me); // 右下の侍（日本側の admin / exec / member だけ。中で役割を確かめる）
+    $('#boot').hidden = true; $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
+    FeedbackChat.mount(me); // 侍（日本側の admin / exec / member だけ。中で役割を確かめる）
     if (!portalOnly) FeedbackBox.refreshBadge().then(() => { updateAlertBadges(); if (curPage() === 'portal') route(); });
     loadPortalToday(); // どの画面から入っても、メニューの赤い印を出すために読む
   }
   async function signOut() {
     FeedbackChat.unmount(); FeedbackBox.reset(); setDrawer(false);
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; SnsBoard.reset(); ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
+    const lock = (on) => ['#app', '#staffApp'].forEach((q) => { $(q).inert = on; }); // 通信が終わるまで、画面は出したまま触れなくする
+    lock(true);
+    try { await Store.signOut(); } finally { lock(false); }
+    // 共用の端末で、前の人の書きかけ・さがした言葉・開いていた画面を、次の人に見せない
+    if (StaffScreen.reset) StaffScreen.reset();
+    dirty = false; editHash = ''; accessRows = null; reports = []; route._last = null; staffErr = false;
+    Object.assign(listState, { q: '', role: '', skill: '', status: '在籍・休職' });
+    $('#loginId').value = ''; history.replaceState(null, '', '#/portal');
+    ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; SnsBoard.reset(); ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
     ['alertBadge', 'invBadge', 'tbAlert', 'tbInv', 'tbLeave'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';
     $('#app').hidden = true; $('#staffApp').hidden = true; showLogin();
   }
   function showLogin() {
-    $('#login').hidden = false;
+    $('#boot').hidden = true; $('#login').hidden = false;
     StaffScreen.renderLogin($('#login'));
     $('#loginDemo').hidden = CLOUD; // デモのときだけ「試しに入る」ボタンを出す
     $('#loginNote').textContent = CLOUD ? '日本メンバーと現場スタッフで、入ったあとの画面が分かれます。' : 'いまはデモです（データはこのブラウザだけ・人物は架空）。下のボタンで画面を試せます。';
@@ -2289,7 +2352,7 @@
     catch (x) { err.textContent = x.code === 'NETWORK' ? StaffScreen.Tplain('load_error') : x.code === 'BAD_LOGIN' ? StaffScreen.loginFailedText() : (x.message || StaffScreen.loginFailedText()); err.hidden = false; }
   });
   document.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', async () => enter(await Store.demoSignIn(b.dataset.demo))));
-  $('#logoutBtn').addEventListener('click', signOut);
+  $('#logoutBtn').addEventListener('click', () => { if (canLeave()) signOut(); });
 
   (async () => {
     let me = null; let net = false;

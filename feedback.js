@@ -1,6 +1,6 @@
 // =============================================================
 // 侍の要望チャット（段階1・AI なし）＋ 要望ボックス（管理者）— 2026-12-09
-//   日本側（admin / exec / member）でログインしたときだけ、右下に侍の丸いアイコンを出す。
+//   日本側（admin / exec / member）でログインしたときだけ、侍のボタンを出す（PC は左のメニューの下・スマホは上のバーの右）。
 //   現場スタッフ（staff.js）の画面には出さない（app.js の enter() で staff のときは unmount）。
 //   データ: Store.createFeedback / listMyFeedback / listAllFeedback / updateFeedback（表 public.feedback）
 //   名鑑のスタッフのデータ（カルテ・面談メモ・給与など）には一切さわらない。
@@ -20,14 +20,18 @@
   const nl = (s) => esc(s).replace(/\n/g, '<br>');
   const AVATAR = 'assets/gokita-samurai.png';
   const NEED = { nice: 'あると便利', must: 'ないと困る' };
-  const STATUS = { new: ['新しい', 'badge-warn'], considering: ['検討中', 'fb-plain'], doing: ['対応中', 'badge-ok'], done: ['できた', 'badge-ok'], wontdo: ['今回は見送り', 'badge-mute'] };
-  const ROLE_LABEL = { admin: '全部', exec: '経営', member: 'メンバー' };
-  const PAGE_LABEL = { portal: '入口', home: '名鑑ホーム', staff: 'スタッフ一覧', edit: 'カルテの編集', interview: '面談', leaves: '休暇申請', reports: '自己申告',
-    devices: '会社の端末', birthdays: '誕生日カレンダー', access: '使った記録', settings: 'データと設定', feedback: '要望ボックス' };
-  const pageLabel = (h) => { const p = String(h || '').replace(/^#\/?/, '').split('/'); const n = PAGE_LABEL[p[0] || 'portal'];
-    return n ? (p[0] === 'staff' && p[1] ? 'スタッフのカルテ' : n) : (h || '—'); };
+  const STATUS = { new: ['新しい', 'badge-warn'], considering: ['検討中', 'badge-mute'], doing: ['対応中', 'badge-mute'], done: ['できた', 'badge-ok'], wontdo: ['今回は見送り', 'badge-mute'] };
+  const ROLE_LABEL = { admin: '管理者', exec: '経営', member: 'メンバー' };
+  // 画面の名前は、左のメニューの文字をそのまま使う（メニューの名前を変えたら、ここも一緒に変わる）
+  const SUB_PAGE = { edit: 'カルテの編集', interview: '面談' }; // メニューに無い画面
+  const pageLabel = (h) => {
+    const p = String(h || '').replace(/^#\/?/, '').split('/'); const k = p[0] || 'portal';
+    if (k === 'staff' && p[1]) return 'スタッフのカルテ';
+    const a = [...document.querySelectorAll('#nav a[data-nav]')].find((x) => x.dataset.nav === k);
+    return SUB_PAGE[k] || (a && a.querySelector('span').textContent) || '（画面不明）';
+  };
   const statusBadge = (s) => `<span class="badge ${(STATUS[s] || ['', 'badge-mute'])[1]}">${esc((STATUS[s] || [s])[0])}</span>`;
-  const needBadge = (n) => `<span class="badge ${n === 'must' ? 'fb-must' : 'fb-plain'}">${esc(NEED[n] || n)}</span>`;
+  const needBadge = (n) => `<span class="badge ${n === 'must' ? 'badge-alert' : 'badge-mute'}">${esc(NEED[n] || n)}</span>`;
   const fmt = (iso) => { try { return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)); } catch (e) { return ''; } };
   const avatarImg = (cls) => `<span class="${cls} fb-ava"><img src="${AVATAR}" alt="" onerror="this.remove()"><span class="fb-ava-fb" aria-hidden="true">侍</span></span>`;
   function toast(msg) { const t = document.getElementById('toast'); if (!t) return; t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2600); }
@@ -99,16 +103,16 @@
 
   function inputArea() {
     const q = st.input;
-    if (st.sent) return `<div class="fb-btns"><button class="btn btn-gold" data-fb="again">もう1件伝える</button><button class="btn" data-fb="mine">自分の要望を見る</button></div>`;
+    if (st.sent) return `<div class="fb-btns"><button class="btn" data-fb="mine">自分の要望を見る</button><button class="btn" data-fb="again">もう1件伝える</button></div>`;
     if (!q) return '';
     if (q.kind === 'text') return `
       <form class="fb-form" data-fb-form>
         <textarea id="fbText" rows="3" maxlength="${q.max}" placeholder="${esc(q.hint || '')}" aria-label="${esc(q.ask)}">${esc(st.typed || '')}</textarea>
         <div class="fb-form-row"><small class="fb-count"><span id="fbCount">${(st.typed || '').length}</span> / ${q.max}字</small>
-          ${q.skip ? `<button type="button" class="btn btn-sm" data-fb="skip">${esc(q.skip)}</button>` : ''}
-          <button type="submit" class="btn btn-gold btn-sm">次へ</button></div>
+          ${q.skip ? `<button type="button" class="btn" data-fb="skip">${esc(q.skip)}</button>` : ''}
+          <button type="submit" class="btn btn-gold">次へ</button></div>
       </form>`;
-    if (q.kind === 'choice') return `<div class="fb-btns">${q.options.map((o) => `<button class="btn ${o.value === 'must' ? 'btn-dark' : 'btn-gold'}" data-fb-choice="${esc(o.value)}">${esc(o.label)}</button>`).join('')}</div>`;
+    if (q.kind === 'choice') return `<div class="fb-btns">${q.options.map((o) => `<button class="btn" data-fb-choice="${esc(o.value)}">${esc(o.label)}</button>`).join('')}</div>`;
     if (q.kind === 'confirm') {
       const a = st.answers;
       return `<div class="fb-confirm">
@@ -116,7 +120,7 @@
           <dt>うれしいこと</dt><dd>${a.why ? nl(a.why) : '<span class="fb-mute">（なし）</span>'}</dd>
           <dt>どれくらい</dt><dd>${esc(NEED[a.need] || '')}</dd>
           <dt>画面</dt><dd>${esc(pageLabel(st.page))}</dd></dl>
-          <div class="fb-btns"><button class="btn btn-gold" data-fb="send">送る</button><button class="btn" data-fb="redo">書き直す</button></div>
+          <div class="fb-btns"><button class="btn" data-fb="redo">書き直す</button><button class="btn btn-gold" data-fb="send">送る</button></div>
         </div>`;
     }
     return '';
@@ -134,7 +138,7 @@
       : !rows.length ? '<p class="fb-mute">まだ送った要望はありません。</p>'
       : rows.map((r) => `<div class="fb-mine-row"><div class="fb-mine-top"><small>${esc(fmt(r.created_at))}・${esc(pageLabel(r.page))}</small>${statusBadge(r.status)}</div>
           <div class="fb-mine-body">${nl(r.body)}</div><small class="fb-mute">${esc(NEED[r.need] || '')}</small></div>`).join('');
-    return `<div class="fb-msgs fb-mine">${list}</div><div class="fb-input"><div class="fb-btns"><button class="btn" data-fb="back">← チャットに戻る</button></div></div>`;
+    return `<div class="fb-msgs fb-mine">${list}</div><div class="fb-input"><div class="fb-btns"><button class="btn" data-fb="back">${icon('l')}チャットに戻る</button></div></div>`;
   }
   function draw(focus) {
     if (!root || !st) return;
@@ -144,7 +148,7 @@
       ${st.open ? `<section class="fb-panel" role="dialog" aria-label="侍の要望チャット">
         <header class="fb-head">${avatarImg('fb-ava-s')}<div class="fb-title"><b>五木田サムライ</b><small>名鑑への要望を聞くでござる</small></div>
           <button class="fb-hbtn" data-fb="${st.view === 'mine' ? 'back' : 'mine'}">${st.view === 'mine' ? 'チャット' : '自分の要望'}</button>
-          <button class="fb-hbtn fb-min" data-fb="toggle" aria-label="小さくする">－</button></header>
+          <button class="fb-hbtn fb-min" data-fb="toggle" aria-label="小さくする">${icon('d')}</button></header>
         ${st.view === 'mine' ? mineBody() : chatBody()}
       </section>` : ''}`;
     bind();
@@ -206,27 +210,28 @@
   // =============================================================
   let rows = null, filter = 'open';
   const FILTERS = [['open', 'まだ終わっていない'], ['new', '新しい'], ['all', 'すべて']];
+  const hit = (r, k) => k === 'all' || (k === 'new' ? r.status === 'new' : !['done', 'wontdo'].includes(r.status));
   function boxHtml() {
-    const head = `<div class="page-head"><div><h1 class="page-title">要望ボックス</h1>
-      <p class="page-sub">日本側のみなさんが、右下の侍に伝えた「ここをもっとこうして」です。状態とメモを直すと、本人のチャットの「自分の要望」に状態だけが出ます（メモは本人には見えません）。</p></div></div>`;
-    if (rows === null) return head + '<p class="empty">読み込み中…</p>';
-    if (rows === 'error') return head + '<p class="empty">読めませんでした。通信を確かめて、もう一度開いてください（表の用意がまだの可能性もあります）。</p>';
-    const shown = rows.filter((r) => filter === 'all' || (filter === 'new' ? r.status === 'new' : !['done', 'wontdo'].includes(r.status)));
+    const head = ui.pageHead('要望ボックス', '日本側のみなさんが、侍に伝えた「ここをもっとこうして」です。状態を変えると、本人のチャットの「自分の要望」に出ます。メモは本人には見えません。');
+    if (rows === null) return head + '<div class="skeleton-list"><i></i><i></i><i></i></div>';
+    if (rows === 'error') return head + ui.empty('chat', '要望を読めませんでした', '通信を確かめて、もう一度開いてください。続く時は、要望ボックスの準備がまだ終わっていないのかもしれません。');
+    const shown = rows.filter((r) => hit(r, filter));
     return head + `
-      <div class="toolbar fb-filter">${FILTERS.map(([k, l]) => `<button class="btn btn-sm ${filter === k ? 'btn-gold' : ''}" data-fbf="${k}">${l}（${rows.filter((r) => k === 'all' || (k === 'new' ? r.status === 'new' : !['done', 'wontdo'].includes(r.status))).length}）</button>`).join('')}</div>
-      ${shown.length ? `<div class="fb-box">${shown.map((r) => `
-        <section class="card card-pad fb-item">
-          <div class="fb-item-top"><small>${esc(fmt(r.created_at))}（日本時間）</small>
-            <b>${esc(r.display_name || r.login_id || '（不明）')}</b><small class="fb-mute">${esc(ROLE_LABEL[r.role] || r.role || '')}</small>
-            <small>画面: ${esc(pageLabel(r.page))}</small>${needBadge(r.need)}${statusBadge(r.status)}</div>
-          <div class="fb-item-body">${nl(r.body)}</div>
-          ${r.why ? `<div class="fb-item-why"><small>うれしいこと</small>${nl(r.why)}</div>` : ''}
-          <div class="fb-item-act">
-            <select data-fbs="${esc(r.id)}" aria-label="状態">${Object.keys(STATUS).map((k) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${esc(STATUS[k][0])}</option>`).join('')}</select>
-            <input data-fbn="${esc(r.id)}" maxlength="1000" value="${esc(r.admin_note || '')}" placeholder="メモ（本人には見えません）">
-            <button class="btn btn-gold btn-sm" data-fbsave="${esc(r.id)}">保存</button>
+      <div class="of-bar"><div class="seg">${FILTERS.map(([k, l]) => `<button class="${filter === k ? 'on' : ''}" data-fbf="${k}" aria-pressed="${filter === k}">${l}（${rows.filter((r) => hit(r, k)).length}）</button>`).join('')}</div></div>
+      ${shown.length ? `<div class="card of-rows">${shown.map((r) => `
+        <section class="fb-item">
+          <div>
+            <p class="fb-item-top"><b>${esc(r.display_name || r.login_id || '（不明）')}</b><span>${esc(ROLE_LABEL[r.role] || r.role || '')}</span><span>${esc(fmt(r.created_at))}（日本時間）</span></p>
+            <p class="fb-item-body">${nl(r.body)}</p>
+            ${r.why ? `<p class="fb-item-why"><small>うれしいこと</small>${nl(r.why)}</p>` : ''}
+            <p class="fb-item-meta">${statusBadge(r.status)}${needBadge(r.need)}<span>画面: ${esc(pageLabel(r.page))}</span></p>
           </div>
-        </section>`).join('')}</div>` : '<div class="card card-pad empty">該当する要望はありません。</div>'}`;
+          <div class="fb-item-act">
+            <label class="field"><span>状態</span><select data-fbs="${esc(r.id)}">${Object.keys(STATUS).map((k) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${esc(STATUS[k][0])}</option>`).join('')}</select></label>
+            <label class="field"><span>メモ（本人には見えません）</span><textarea data-fbn="${esc(r.id)}" maxlength="1000" rows="1">${esc(r.admin_note || '')}</textarea></label>
+            <button class="btn" data-fbsave="${esc(r.id)}">保存</button>
+          </div>
+        </section>`).join('')}</div>` : ui.empty('chat', filter === 'all' ? '要望はまだありません' : '該当する要望はありません', filter === 'all' ? '「侍に要望を伝える」から送られた声が、ここに並びます。' : '')}`;
   }
   async function render(view, isCurrent) {
     view.innerHTML = boxHtml(); bindBox(view, isCurrent);
@@ -238,6 +243,8 @@
   }
   function bindBox(view, isCurrent) {
     view.querySelectorAll('[data-fbf]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.fbf; view.innerHTML = boxHtml(); bindBox(view, isCurrent); }));
+    // 状態かメモを変えた時だけ、その要望の「保存」を金色にする（全部が金色だと、どれを押すのか分からない）
+    view.querySelectorAll('.fb-item-act').forEach((a) => a.addEventListener('input', () => a.querySelector('[data-fbsave]').classList.add('btn-gold')));
     view.querySelectorAll('[data-fbsave]').forEach((b) => b.addEventListener('click', async () => {
       const raw = b.dataset.fbsave; const id = isNaN(+raw) ? raw : +raw;
       const s = view.querySelector(`[data-fbs="${CSS.escape(raw)}"]`).value;
