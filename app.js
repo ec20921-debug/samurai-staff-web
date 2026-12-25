@@ -1478,11 +1478,12 @@
   }
   // ---------- ゲーム「Shine Quest」2026-12-25 Daisuke「どのくらいの人がやってくれてるか、パッと分かると嬉しい」 ----------
   let gameData = null, gameAt = 0; // null＝まだ／'none'＝読めない／読めたもの
-  const GAME_SRC = { fb: 'Facebook', team: '社内の連絡', tg: 'Telegram', tgqr: 'Telegram の画像の QR', fbqr: 'Facebook の画像の QR', flyer: 'チラシの QR', qr: '画像の QR', direct: 'リンクを直接', tiktok: 'TikTok', copy: 'リンクのコピー', ig: 'Instagram' };
+  const GAME_SRC = { fb: 'Facebook', team: '社内の連絡', tg: 'Telegram', tgqr: 'Telegram の画像の QR', fbqr: 'Facebook の画像の QR', flyer: 'チラシの QR', qr: '画像の QR', direct: 'リンクを直接', tiktok: 'TikTok', copy: 'リンクのコピー', ig: 'Instagram', myshop: 'ゲームのシェア（自分の店）' };
   function viewGame() {
     if (gameData === null) return '<h2 class="sec-head">ゲーム</h2><div class="skeleton-row"><i></i><i></i><i></i></div>';
     const link = '<a href="https://shinequest.pages.dev/?lang=ja&src=staff" target="_blank" rel="noopener noreferrer">ゲームを開く ↗</a>';
     if (gameData === 'none') return `<h2 class="sec-head">ゲーム<small>数字を読めませんでした</small>${link}</h2>`;
+    const src = (gameData.src || []).filter((s) => s.k !== 'note'); // note からの分は出さない（2026-12-25 Daisuke）
     const g = gameData, n = (v) => Number(v || 0).toLocaleString('ja-JP'), t = g.n.today, w = g.n.week, all = g.n.all, top = Math.max(1, ...g.days.map((d) => Number(d.n) || 0));
     const card = (ico, title, lines) => `<div class="today-card"><div class="today-head"><span class="today-ico">${ico}</span><b>${title}</b></div>${lines}</div>`;
     const line = (s) => `<div class="today-line">${s}</div>`;
@@ -1491,7 +1492,7 @@
         ${card('🎮', '遊んだ人', `<div class="game-big">${n(t.people)}<small>人（今日）</small></div>${line(`今週 ${n(w.people)}人・累計 ${n(all.people)}人`)}${line(`今週はじめて ${n(w.fresh)}人／別の日にも来た人 ${n(g.back)}人`)}${line(`遊んだ回数 今日 ${n(t.plays)}回・今週 ${n(w.plays)}回`)}`)}
         ${card('📈', 'この7日の人数', `<div class="game-bars" role="img" aria-label="${esc(g.days.map((d) => `${d.d} ${d.n}人`).join('、'))}">${g.days.map((d) => `<div><b>${n(d.n)}</b><i style="height:${Math.round((Number(d.n) || 0) / top * 64)}px"></i><small>${esc(String(d.d))}</small></div>`).join('')}</div>`)}
         ${card('📣', '広がり（今週）', `${line(`シェアを押した人 ${n(w.shares)}人`)}${line(`ページのフォロー案内を押した人 ${n(w.follows)}人`)}${line(`予約を押した人 ${n(w.books)}人`)}${line(`最高点 ${g.best ? n(g.best) + '点' : 'まだなし'}`)}`)}
-        ${card('🚪', 'どこから来たか（今週）', (g.src || []).length ? g.src.map((s) => line(`${esc(GAME_SRC[s.k] || String(s.k))} ${n(s.n)}人`)).join('') : line('まだ記録がありません'))}
+        ${card('🚪', 'どこから来たか（今週）', src.length ? src.map((s) => line(`${esc(GAME_SRC[s.k] || String(s.k))} ${n(s.n)}人`)).join('') : line('まだ記録がありません'))}
       </div><p class="loc-note">人数はスマホの台数で数えています（同じ人でも、別のスマホやブラウザなら別の人）。1週間は月曜から。最後まで遊ばなかった回は、2日たつと数から消えます。</p>`;
   }
   async function loadGame() {
