@@ -1474,6 +1474,33 @@
           ${(c.lines || []).slice(0, 12).map((l) => `<div class="today-line">${esc(l)}</div>`).join('')}</div>`).join('')}
       </div>`;
   }
+  // ---------- ゲーム「Shine Quest」2026-12-25 Daisuke「どのくらいの人がやってくれてるか、パッと分かると嬉しい」 ----------
+  let gameData = null, gameAt = 0; // null＝まだ／'none'＝読めない／読めたもの
+  const GAME_SRC = { fb: 'Facebook', team: '社内の連絡', tg: 'Telegram', tgqr: 'Telegram の画像の QR', fbqr: 'Facebook の画像の QR', flyer: 'チラシの QR', qr: '画像の QR', direct: 'リンクを直接', tiktok: 'TikTok', copy: 'リンクのコピー', ig: 'Instagram' };
+  function viewGame() {
+    if (gameData === null) return '<h2 class="sec-head">ゲーム</h2><div class="skeleton-row"><i></i><i></i><i></i></div>';
+    const link = '<a href="https://shinequest.pages.dev/?lang=ja&src=staff" target="_blank" rel="noopener noreferrer">ゲームを開く ↗</a>';
+    if (gameData === 'none') return `<h2 class="sec-head">ゲーム<small>数字を読めませんでした</small>${link}</h2>`;
+    const g = gameData, n = (v) => Number(v || 0).toLocaleString('ja-JP'), t = g.n.today, w = g.n.week, all = g.n.all, top = Math.max(1, ...g.days.map((d) => Number(d.n) || 0));
+    const card = (ico, title, lines) => `<div class="today-card"><div class="today-head"><span class="today-ico">${ico}</span><b>${title}</b></div>${lines}</div>`;
+    const line = (s) => `<div class="today-line">${s}</div>`;
+    return `<h2 class="sec-head">ゲーム<small>Shine Quest・${esc(String(g.at || ''))} 時点</small>${link}</h2>
+      <div class="today-grid">
+        ${card('🎮', '遊んだ人', `<div class="game-big">${n(t.people)}<small>人（今日）</small></div>${line(`今週 ${n(w.people)}人・累計 ${n(all.people)}人`)}${line(`今週はじめて ${n(w.fresh)}人／別の日にも来た人 ${n(g.back)}人`)}${line(`遊んだ回数 今日 ${n(t.plays)}回・今週 ${n(w.plays)}回`)}`)}
+        ${card('📈', 'この7日の人数', `<div class="game-bars" role="img" aria-label="${esc(g.days.map((d) => `${d.d} ${d.n}人`).join('、'))}">${g.days.map((d) => `<div><b>${n(d.n)}</b><i style="height:${Math.round((Number(d.n) || 0) / top * 64)}px"></i><small>${esc(String(d.d))}</small></div>`).join('')}</div>`)}
+        ${card('📣', '広がり（今週）', `${line(`シェアを押した人 ${n(w.shares)}人`)}${line(`ページのフォロー案内を押した人 ${n(w.follows)}人`)}${line(`予約を押した人 ${n(w.books)}人`)}${line(`最高点 ${g.best ? n(g.best) + '点' : 'まだなし'}`)}`)}
+        ${card('🚪', 'どこから来たか（今週）', (g.src || []).length ? g.src.map((s) => line(`${esc(GAME_SRC[s.k] || String(s.k))} ${n(s.n)}人`)).join('') : line('まだ記録がありません'))}
+      </div><p class="loc-note">人数はスマホの台数で数えています（同じ人でも、別のスマホやブラウザなら別の人）。1週間は月曜から。最後まで遊ばなかった回は、2日たつと数から消えます。</p>`;
+  }
+  async function loadGame() {
+    if (gameAt && Date.now() - gameAt < 180000) return; // 3分に1回まで
+    gameAt = Date.now();
+    const who = ME; let t;
+    try { t = await Store.gameStats(); } catch (e) { t = null; }
+    if (ME !== who || !ME) return;
+    gameData = t || (gameData && gameData !== 'none' ? gameData : 'none'); // 読めなかった時は前の数字を残す
+    if (curPage() === 'portal') route();
+  }
   // ---------- ホームのいちばん上「対応が必要」2026-12-09 ----------
   // Daisuke「無入金は赤だな」。入金待ち・在庫（GAS の alerts）＋ 休暇の承認待ち・自己申告・新しい要望（名鑑の中の数）を、
   // 急ぐもの（赤）→ 気にしておくもの（黄）→ 大丈夫（緑）の順に並べる。大丈夫なものは小さくまとめて、赤を目立たせる
@@ -1630,6 +1657,7 @@
       </section>`;
     head += viewAlerts();
     head += viewPortalToday();
+    head += viewGame();
     // 2026-12-09 Daisuke「数字とか経営者が必要なやつを最初に、その下にスタッフがどこにいるかの地図。スクロールして下に行けばいい」→ 地図はタイルの下
     const tail = viewPortalLoc();
     if (portalRows === null) return head + '<h2 class="sec-head">リンク</h2><div class="skeleton-row"><i></i><i></i><i></i></div>' + tail;
@@ -2197,7 +2225,7 @@
     else if (page === 'leaves') { view.innerHTML = viewLeaves(); bindLeaves(); }
     else if (page === 'reports') { view.innerHTML = viewReports(); bindReports(); }
     else if (page === 'settings') { view.innerHTML = viewSettings(); bindSettings(); }
-    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); if (invData === null) loadInventory(); }
+    else if (page === 'portal') { if (portalRows === 'error' && route._last !== h) portalRows = null; view.innerHTML = viewPortal(); bindPortal(); loadPortalToday(); loadGame(); loadPortalTiles(); loadPortalLoc(); drawLocMap(); if (invData === null) loadInventory(); }
     else if (page === 'access') { if (route._last !== h) accessRows = null; view.innerHTML = viewAccess(); bindAccess(); }
     else if (page === 'feedback') { FeedbackBox.render(view, () => curPage() === 'feedback'); } // 要望ボックス（管理者だけ・2026-12-09）
     else if (page === 'inventory') { view.innerHTML = viewInventory(); bindInventory(); }
@@ -2228,7 +2256,7 @@
     const portalOnly = me.role !== 'admin'; // 経営・メンバー: 入口だけ
     document.body.classList.toggle('portal-only', portalOnly);
     document.querySelectorAll('.nav-exec').forEach((a) => { a.hidden = me.role !== 'admin' && me.role !== 'exec'; });
-    portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear();
+    portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear();
     if (!portalOnly) { try { await load(); } catch (e) { alert('データを読めませんでした: ' + e.message); } }
     $('#whoami').textContent = me.displayName;
     $('#app').hidden = false; if (!portalOnly) updateBadge(); route();
@@ -2238,7 +2266,7 @@
   }
   async function signOut() {
     FeedbackChat.unmount(); FeedbackBox.reset(); setDrawer(false);
-    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
+    await Store.signOut(); ME = null; staff = []; leaves = []; draft = null; portalRows = null; portalToday = null; portalTodayAt = 0; gameData = null; gameAt = 0; portalLoc = null; portalLocAt = 0; portalTiles = null; portalTilesAt = 0; invData = null; invAt = 0; ptData = null; ptAt = 0; ptQ = ''; ptAdv = ''; ptPaperClear(); ptExtraClear(); document.body.classList.remove('portal-only');
     ['alertBadge', 'invBadge', 'tbAlert', 'tbInv', 'tbLeave'].forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = true; });
     // 共用のパソコンで他人のデータが画面の裏に残らないよう、描いたものを消す
     $('#view').innerHTML = ''; $('#staffApp').innerHTML = ''; $('#loginPw').value = '';

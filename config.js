@@ -10,5 +10,7 @@ window.STAFF_APP_CONFIG = {
   aiEnabled: false, // AI（要約・言葉で探す・プレゼント案）。人が増えて AI の鍵を入れたら true にする
   // 入口の「今日」を返す窓口（v7-operations の Web アプリ・現場アプリと同じ公開の宛先。鍵ではない）
   opsUrl: 'https://script.google.com/macros/s/AKfycbxHLCD6vhnNZhSywyWmpaUuwt1goC4n9pwLNNlVzo-3gp9eSwAIMU_EXWPVdbt9Vw/exec',
+  // ゲーム「Shine Quest」の遊んだ人の数（合計だけ）を読む先。ゲームの画面に入っているのと同じ公開用の鍵
+  gameUrl: 'https://kqbqhkmzmtfpqiyvuknp.supabase.co', gameKey: 'sb_publishable_X39NiL6HIW9UkhAuktqgOA_omiRWc-q',
   emailDomain: 'staff.samurai-motors.invalid' // ログインIDの裏で使うだけのメール形式（実在しない宛先）
 };

@@ -72,6 +72,8 @@
     { id: 'D-05', name: '純水カートリッジ', count: 2, unit: '個', line: 1, low: false, counted: '2026-12-05' },
     { id: 'D-06', name: 'スポンジ', count: null, unit: '個', line: 5, low: false, counted: '' },
   ] };
+  const DEMO_GAME = { at: '10:15', best: 6820, back: 41, n: { today: { people: 18, plays: 63, fresh: 9, shares: 4, follows: 6, books: 1 }, week: { people: 74, plays: 310, fresh: 52, shares: 19, follows: 23, books: 3 }, all: { people: 126, plays: 540, fresh: 126, shares: 31, follows: 38, books: 5 } },
+    days: [['12/19', 8], ['12/20', 11], ['12/21', 9], ['12/22', 16], ['12/23', 21], ['12/24', 30], ['12/25', 18]].map(([d, n]) => ({ d, n })), src: [{ k: 'fb', n: 44 }, { k: 'direct', n: 21 }, { k: 'flyer', n: 9 }] };
   function demoToday(me) {
     const money = me.role === 'admin' || me.role === 'exec';
     const alerts = [];
@@ -313,6 +315,15 @@
       const j = await res.json();
       if (!j || !j.ok || !Array.isArray(j.cards)) fail((j && j.error) || '読めませんでした');
       return j;
+    },
+
+    // ---------- ゲーム「Shine Quest」の数字 2026-12-25（合計だけ。1人ずつの記録は返らない） ----------
+    async gameStats() {
+      if (!cloud) return DEMO_GAME;
+      if (!cfg.gameUrl) return null;
+      const res = await fetch(cfg.gameUrl + '/rest/v1/rpc/sq_stats', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.gameKey }, body: '{}' });
+      const j = res.ok ? await res.json() : null;
+      return j && j.n && j.n.today && j.n.week && j.n.all && Array.isArray(j.days) ? j : null;
     },
 
     // ---------- 在庫（洗車用品）2026-12-09 ----------
